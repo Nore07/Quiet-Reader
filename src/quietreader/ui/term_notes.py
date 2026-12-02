@@ -337,6 +337,8 @@ class TermNoteDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
+        if parent is not None and parent.windowFlags() & Qt.WindowType.WindowStaysOnTopHint:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         self._language = language
         self._editing = bool(editing)
         self._locked_term = normalize_term_text(term)
