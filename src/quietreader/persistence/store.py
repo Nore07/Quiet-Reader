@@ -7,7 +7,7 @@ import shutil
 from quietreader.domain.models import Settings
 
 VERSION = 1
-TERM_NOTES_VERSION = 1
+TERM_NOTES_VERSION = 2
 MAX_BOOKMARKS = 200
 MAX_BOOKMARK_NOTE = 1000
 MAX_TERM_NOTES = 500
@@ -26,6 +26,37 @@ def normalize_term_text(raw: str) -> str:
         return ""
     cleaned = " ".join(raw.replace("\x00", "").split())
     return cleaned[:MAX_TERM_TEXT].strip()
+
+
+def normalize_term_aliases(raw, *, primary: str = "") -> list[str]:
+    if isinstance(raw, str):
+        raw = (
+            raw.replace("；", ";")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\n", ";")
+            .split(";")
+        )
+    if not isinstance(raw, (list, tuple)):
+        return []
+    seen = {normalize_term_text(primary).casefold()} if primary else set()
+    aliases = []
+    for value in raw:
+        alias = normalize_term_text(value)
+        key = alias.casefold()
+        if alias and key not in seen:
+            seen.add(key)
+            aliases.append(alias)
+    return aliases
+
+
+def term_name_variants(record: dict) -> list[str]:
+    if not isinstance(record, dict):
+        return []
+    primary = normalize_term_text(record.get("term", ""))
+    if not primary:
+        return []
+    return [primary, *normalize_term_aliases(record.get("aliases", []), primary=primary)]
 
 
 def normalize_term_note(raw: str) -> str:
@@ -136,7 +167,8 @@ def _clean_term_notes(raw):
         ):
             continue
         rows = []
-        seen = set()
+        raw_aliases_by_row = []
+        seen_primary = set()
         for record in records:
             if len(rows) >= MAX_TERM_NOTES:
                 break
@@ -156,14 +188,27 @@ def _clean_term_notes(raw):
             if not term or not note:
                 continue
             key = term.casefold()
-            if key in seen:
+            if key in seen_primary:
                 continue
-            seen.add(key)
+            seen_primary.add(key)
             rows.append({
                 "term": term,
                 "note": note,
                 "created": created.replace("\x00", "")[:40],
+                "aliases": [],
             })
+            raw_aliases_by_row.append(record.get("aliases", []))
+        reserved_names = set(seen_primary)
+        seen_aliases = set()
+        for row, raw_aliases in zip(rows, raw_aliases_by_row):
+            aliases = []
+            for alias in normalize_term_aliases(raw_aliases, primary=row["term"]):
+                key = alias.casefold()
+                if key in reserved_names or key in seen_aliases:
+                    continue
+                seen_aliases.add(key)
+                aliases.append(alias)
+            row["aliases"] = aliases
         if rows:
             clean[book_id] = rows
     return clean
@@ -173,14 +218,19 @@ def _merge_term_notes(primary: dict, fallback: dict) -> dict:
     merged = _clean_term_notes(primary)
     for book_id, rows in _clean_term_notes(fallback).items():
         target = merged.setdefault(book_id, [])
-        seen = {item["term"].casefold() for item in target}
+        seen = {
+            name.casefold()
+            for item in target
+            for name in term_name_variants(item)
+        }
         for row in rows:
             if len(target) >= MAX_TERM_NOTES:
                 break
-            key = row["term"].casefold()
-            if key in seen:
+            names = term_name_variants(row)
+            keys = {name.casefold() for name in names}
+            if keys & seen:
                 continue
-            seen.add(key)
+            seen.update(keys)
             target.append(dict(row))
     return merged
 
@@ -236,7 +286,7 @@ class StateStore:
                 if not isinstance(value, dict):
                     raise ValueError("invalid term_notes schema")
                 version = value.get("version", 0)
-                if type(version) is not int or version not in (0, TERM_NOTES_VERSION):
+                if type(version) is not int or version not in (0, 1, TERM_NOTES_VERSION):
                     self.term_notes_read_only = True
                     self.term_notes_warning = "词条标注数据来自不支持的版本。已保护原文件，本次不会保存词条更改。"
                     if not self.warning:

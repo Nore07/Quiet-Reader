@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from quietreader.i18n import tr
 from quietreader.persistence.store import (
-    MAX_TERM_NOTE, MAX_TERM_TEXT, normalize_term_note, normalize_term_text,
+    MAX_TERM_NOTE, MAX_TERM_TEXT, normalize_term_aliases, normalize_term_note, normalize_term_text,
 )
 from quietreader.ui.theme import colors, stylesheet
 
@@ -21,7 +21,8 @@ from quietreader.ui.theme import colors, stylesheet
 def compile_term_matcher(records) -> tuple[list[dict], re.Pattern | None, dict[str, dict]]:
     """Compile a single longest-first case-insensitive regex and casefold lookup table."""
     cleaned: list[dict] = []
-    seen: set[str] = set()
+    raw_aliases_by_record = []
+    seen_primary: set[str] = set()
     for raw in (records or ()):
         item = asdict(raw) if is_dataclass(raw) else raw
         if not isinstance(item, dict):
@@ -31,18 +32,39 @@ def compile_term_matcher(records) -> tuple[list[dict], re.Pattern | None, dict[s
         if not term or not note:
             continue
         key = term.casefold()
-        if key in seen:
+        if key in seen_primary:
             continue
-        seen.add(key)
+        seen_primary.add(key)
         cleaned.append({
             "term": term,
             "note": note,
             "created": str(item.get("created", ""))[:40],
+            "aliases": [],
         })
+        raw_aliases_by_record.append(item.get("aliases", []))
+
+    seen_aliases: set[str] = set()
+    for record, raw_aliases in zip(cleaned, raw_aliases_by_record):
+        aliases = []
+        for alias in normalize_term_aliases(raw_aliases, primary=record["term"]):
+            key = alias.casefold()
+            if key in seen_primary or key in seen_aliases:
+                continue
+            seen_aliases.add(key)
+            aliases.append(alias)
+        record["aliases"] = aliases
+
     ordered = sorted(cleaned, key=lambda r: len(r["term"]), reverse=True)
-    lookup = {r["term"].casefold(): r for r in ordered}
+    matches = [(record["term"], record) for record in ordered]
+    matches.extend(
+        (alias, record)
+        for record in ordered
+        for alias in record["aliases"]
+    )
+    matches.sort(key=lambda item: len(item[0]), reverse=True)
+    lookup = {name.casefold(): record for name, record in matches}
     pattern = (
-        re.compile("|".join(re.escape(r["term"]) for r in ordered), re.IGNORECASE)
+        re.compile("|".join(re.escape(name) for name, _record in matches), re.IGNORECASE)
         if ordered
         else None
     )
@@ -194,6 +216,7 @@ class TermHoverCard(QWidget):
         bounds_rect: QRect | None = None,
         *,
         prefer_above: bool = False,
+        matched_term: str | None = None,
     ):
         if self._floating:
             if bounds_rect is not None and bounds_rect.isValid():
@@ -218,6 +241,13 @@ class TermHoverCard(QWidget):
         if not clean_term or not clean_note:
             self.dismiss()
             return
+
+        clean_match = (matched_term or "").strip()
+        display_term = (
+            f"{clean_match}（{clean_term}）"
+            if clean_match and clean_match.casefold() != clean_term.casefold()
+            else clean_term
+        )
 
         self._term = clean_term
         self._note = clean_note
@@ -245,7 +275,7 @@ class TermHoverCard(QWidget):
 
         term_metrics = QFontMetrics(self.term_label.font())
         note_metrics = QFontMetrics(self.note_label.font())
-        term_natural = self._measure_wrapped(term_metrics, clean_term, max_inner_w)
+        term_natural = self._measure_wrapped(term_metrics, display_term, max_inner_w)
         note_natural = self._measure_wrapped(note_metrics, clean_note, max_inner_w)
 
         inner_w = min(
@@ -255,7 +285,7 @@ class TermHoverCard(QWidget):
         card_w = min(max_card_w, inner_w + self._PAD_X * 2 + self._BORDER_PX * 2)
         inner_w = max(60, card_w - self._PAD_X * 2 - self._BORDER_PX * 2)
 
-        term_h = self._label_height_for(self.term_label, term_metrics, clean_term, inner_w)
+        term_h = self._label_height_for(self.term_label, term_metrics, display_term, inner_w)
         min_note_h = note_metrics.height() + self._TEXT_HEIGHT_BUFFER
         chrome_h = self._PAD_TOP + self._PAD_BOTTOM + self._SPACING * 2 + 1 + self._BORDER_PX * 2
 
@@ -297,7 +327,7 @@ class TermHoverCard(QWidget):
         display_note, note_h = self._fit_note_to_height(note_metrics, clean_note, inner_w, max_note_h)
         card_h = min(max_overall_h, chrome_h + term_h + note_h)
 
-        self.term_label.setText(clean_term)
+        self.term_label.setText(display_term)
         self.term_label.setFixedWidth(inner_w)
         self.term_label.setFixedHeight(term_h)
         self.note_label.setText(display_note)
@@ -333,13 +363,22 @@ class TermNoteDialog(QDialog):
         language: str = "system",
         term: str = "",
         note: str = "",
+        aliases: list[str] | None = None,
+        reserved_names: set[str] | None = None,
         editing: bool = False,
         parent=None,
     ):
         super().__init__(parent)
+        if parent is not None and parent.windowFlags() & Qt.WindowType.WindowStaysOnTopHint:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         self._language = language
         self._editing = bool(editing)
-        self._locked_term = normalize_term_text(term)
+        self._initial_term = normalize_term_text(term)
+        self._reserved_names = {
+            normalize_term_text(name).casefold()
+            for name in (reserved_names or set())
+            if normalize_term_text(name)
+        }
         self.delete_requested = False
         self._enforcing_limit = False
 
@@ -347,7 +386,7 @@ class TermNoteDialog(QDialog):
         self.setWindowTitle(tr("编辑词条标注" if self._editing else "添加词条标注", language))
         self.setStyleSheet(stylesheet(colors(theme)))
         self.setMinimumWidth(340)
-        self.resize(390, 290)
+        self.resize(400, 360)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
@@ -367,14 +406,25 @@ class TermNoteDialog(QDialog):
         self.term_input = QLineEdit(self)
         self.term_input.setMaxLength(MAX_TERM_TEXT)
         self.term_input.setPlaceholderText(tr("例如：韩立、墨居仁、七玄门…", language))
-        self.term_input.setText(self._locked_term)
+        self.term_input.setText(self._initial_term)
         if self._editing:
-            lock_tip = tr("编辑已有词条时不可修改词条名称；如需更换请删除后重新添加。", language)
-            self.term_input.setReadOnly(True)
-            self.term_input.setToolTip(lock_tip)
-            self.term_counter.setToolTip(lock_tip)
+            self.term_input.setToolTip(tr("更改名称后，原名称会自动保留为别名。", language))
+            self.term_counter.setToolTip(self.term_input.toolTip())
         self.term_input.textChanged.connect(self._sync_state)
         outer.addWidget(self.term_input)
+
+        self.alias_label = QLabel(tr("别名（用 ; 分隔）", language), self)
+        self.alias_label.setObjectName("popoverLabel")
+        self.alias_input = QLineEdit(self)
+        self.alias_input.setPlaceholderText(
+            tr("例如：旧译名;别称;简称（；会自动转换为 ;）", language)
+        )
+        self.alias_input.setText(
+            "; ".join(normalize_term_aliases(aliases or [], primary=self._initial_term))
+        )
+        self.alias_input.textChanged.connect(self._on_alias_text_changed)
+        outer.addWidget(self.alias_label)
+        outer.addWidget(self.alias_input)
 
         note_head = QHBoxLayout()
         note_head.setContentsMargins(0, 0, 0, 0)
@@ -444,24 +494,60 @@ class TermNoteDialog(QDialog):
         self._sync_state()
 
     def _sync_state(self):
-        clean_term = self._locked_term if self._editing else normalize_term_text(self.term_input.text())
+        clean_term = normalize_term_text(self.term_input.text())
+        aliases = self._aliases_for_term(clean_term)
         raw_note = self.note_input.toPlainText()
         clean_note = normalize_term_note(raw_note)
-        if self._editing:
-            self.term_counter.setText(tr("不可修改", self._language))
+        conflict = next(
+            (
+                name for name in [clean_term, *aliases]
+                if name.casefold() in self._reserved_names
+            ),
+            "",
+        )
+        if conflict:
+            self.term_counter.setText(tr("名称冲突", self._language))
+            self.term_counter.setToolTip(
+                tr("词条名称已被其他词条使用：{name}", self._language, name=conflict)
+            )
         else:
             self.term_counter.setText(f"{len(clean_term)} / {MAX_TERM_TEXT}")
+            self.term_counter.setToolTip(self.term_input.toolTip())
         self.note_counter.setText(f"{min(len(raw_note), MAX_TERM_NOTE)} / {MAX_TERM_NOTE}")
-        self.save_button.setEnabled(bool(clean_term and clean_note))
+        self.save_button.setEnabled(bool(clean_term and clean_note and not conflict))
+
+    def _aliases_for_term(self, clean_term: str) -> list[str]:
+        aliases = normalize_term_aliases(
+            self.alias_input.text(),
+            primary=clean_term,
+        )
+        if self._editing and self._initial_term.casefold() != clean_term.casefold():
+            aliases = normalize_term_aliases(
+                [*aliases, self._initial_term],
+                primary=clean_term,
+            )
+        return aliases
+
+    def _on_alias_text_changed(self, text: str):
+        normalized = text.replace("；", ";")
+        if normalized != text:
+            cursor = self.alias_input.cursorPosition()
+            self.alias_input.blockSignals(True)
+            self.alias_input.setText(normalized)
+            self.alias_input.setCursorPosition(min(cursor, len(normalized)))
+            self.alias_input.blockSignals(False)
+        self._sync_state()
 
     def _request_delete(self):
         self.delete_requested = True
         self.accept()
 
-    def values(self) -> tuple[str, str]:
+    def values(self) -> tuple[str, str, list[str]]:
+        term = normalize_term_text(self.term_input.text())
         return (
-            self._locked_term if self._editing else normalize_term_text(self.term_input.text()),
+            term,
             normalize_term_note(self.note_input.toPlainText()),
+            self._aliases_for_term(term),
         )
 
     def eventFilter(self, watched, event):
@@ -700,13 +786,13 @@ class ImportTermNotesDialog(QDialog):
         self.term_list.itemChanged.connect(self._sync_counts)
         outer.addWidget(self.term_list, 1)
 
-        strategy_label = QLabel(tr("同名词条处理", language), self)
+        strategy_label = QLabel(tr("名称或别名重复时", language), self)
         strategy_label.setObjectName("popoverLabel")
         outer.addWidget(strategy_label)
 
-        self.skip_radio = QRadioButton(tr("跳过同名词条（保留当前备注）", language), self)
+        self.skip_radio = QRadioButton(tr("跳过已有词条（保留当前说明）", language), self)
         self.skip_radio.setChecked(True)
-        self.overwrite_radio = QRadioButton(tr("覆盖同名词条（使用来源备注）", language), self)
+        self.overwrite_radio = QRadioButton(tr("覆盖已有词条（使用来源说明）", language), self)
         outer.addWidget(self.skip_radio)
         outer.addWidget(self.overwrite_radio)
 
@@ -746,8 +832,10 @@ class ImportTermNotesDialog(QDialog):
             note = record.get("note", "")
             if not term or not note:
                 continue
+            aliases = normalize_term_aliases(record.get("aliases", []), primary=term)
             note_flat = " ".join(note.split())
-            already_exists = term.casefold() in self._existing_terms
+            names = [term, *aliases]
+            already_exists = any(name.casefold() in self._existing_terms for name in names)
             header = f"{term}  {exists_tag}" if already_exists else term
             header_elided = metrics.elidedText(header, Qt.TextElideMode.ElideRight, avail_w)
             preview = metrics.elidedText(note_flat, Qt.TextElideMode.ElideRight, avail_w)
@@ -759,10 +847,14 @@ class ImportTermNotesDialog(QDialog):
             )
             item.setCheckState(Qt.CheckState.Checked)
             item.setData(Qt.ItemDataRole.UserRole, term)
-            item.setData(Qt.ItemDataRole.UserRole + 1, f"{term}\n{note}".casefold())
+            item.setData(Qt.ItemDataRole.UserRole + 1, "\n".join([*names, note]).casefold())
             item.setData(Qt.ItemDataRole.UserRole + 2, note_flat)
             item.setData(Qt.ItemDataRole.UserRole + 3, exists_tag if already_exists else "")
-            item.setToolTip(f"{term}\n{note}")
+            alias_tip = (
+                tr("别名：{aliases}", self._language, aliases="、".join(aliases))
+                if aliases else ""
+            )
+            item.setToolTip("\n".join(part for part in (term, alias_tip, note) if part))
             self.term_list.addItem(item)
         self.term_list.blockSignals(False)
         self._apply_filter()

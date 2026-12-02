@@ -75,6 +75,7 @@ class TermNote:
     term: str
     note: str
     created: str = ""
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass

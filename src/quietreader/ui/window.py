@@ -56,7 +56,7 @@ from quietreader.persistence.store import (
     MAX_BOOKMARKS, MAX_BOOKMARK_NOTE, MAX_BOOK_RECORDS, MAX_BOOK_TITLE_OVERRIDE,
     MAX_JUMP_HISTORY, MAX_JUMP_HISTORY_BOOKS,
     MAX_TERM_NOTES, MAX_TERM_NOTES_BYTES_MIB, MAX_TERM_TEXT,
-    normalize_term_note, normalize_term_text,
+    normalize_term_aliases, normalize_term_note, normalize_term_text, term_name_variants,
 )
 from quietreader.library.shelf import SUPPORTED_SUFFIXES, ShelfError, ShelfManager, UNCLASSIFIED, book_id_for_path
 from quietreader.ui.shelf import ShelfPanel, display_title_for_record
@@ -3245,7 +3245,7 @@ class MainWindow(QMainWindow):
             self.focus_mode or self.moyu_mode or settings_active or self._is_search_bar_open() or hover_open
         )
 
-    def _on_term_hovered(self, record, anchor_rect):
+    def _on_term_hovered(self, record, anchor_rect, matched_term):
         if (
             not isinstance(record, dict)
             or not isinstance(anchor_rect, QRect)
@@ -3271,6 +3271,7 @@ class MainWindow(QMainWindow):
             record.get("note", ""),
             surface_rect,
             bounds_rect=reader_bounds,
+            matched_term=matched_term,
         )
         self._sync_escape_shortcut()
 
@@ -3279,7 +3280,7 @@ class MainWindow(QMainWindow):
             self.term_hover_card.dismiss()
         self._sync_escape_shortcut()
 
-    def _on_moyu_term_hovered(self, record, global_anchor_rect):
+    def _on_moyu_term_hovered(self, record, global_anchor_rect, matched_term):
         if (
             not self.moyu_mode
             or not isinstance(record, dict)
@@ -3313,6 +3314,7 @@ class MainWindow(QMainWindow):
             card_anchor,
             bounds_rect=bounds,
             prefer_above=True,
+            matched_term=matched_term,
         )
 
     def _on_moyu_term_hover_cleared(self):
@@ -3370,13 +3372,17 @@ class MainWindow(QMainWindow):
         selected_row = -1
         for row_idx, record in enumerate(records):
             term = record.get("term", "")
+            aliases = normalize_term_aliases(record.get("aliases", []), primary=term)
             note = record.get("note", "")
             item = QListWidgetItem("")
             item.setData(Qt.ItemDataRole.UserRole, term)
             item.setData(Qt.ItemDataRole.UserRole + 1, " ".join(note.split()))
-            item.setToolTip(f"{term}\n{note}\n\n{tip_hint}")
+            alias_tip = tr("别名：{aliases}", self.settings.language, aliases="、".join(aliases)) if aliases else ""
+            item.setToolTip("\n".join(part for part in (term, alias_tip, note, tip_hint) if part))
             self.term_notes_list.addItem(item)
-            if previous_term and term.casefold() == previous_term.casefold():
+            if previous_term and previous_term.casefold() in {
+                name.casefold() for name in term_name_variants(record)
+            }:
                 selected_row = row_idx
         self._elide_term_note_items()
         self.term_add_button.setEnabled(True)
@@ -3420,7 +3426,8 @@ class MainWindow(QMainWindow):
             item = self.term_notes_list.item(row)
             term = item.data(Qt.ItemDataRole.UserRole) or ""
             record = records_by_key.get(term.casefold(), {})
-            haystack = f"{term}\n{record.get('note', '')}".casefold()
+            names = "\n".join(term_name_variants(record))
+            haystack = f"{names}\n{record.get('note', '')}".casefold()
             item.setHidden(bool(query) and query not in haystack)
         current = self.term_notes_list.currentItem()
         if current is None or current.isHidden():
@@ -3443,7 +3450,14 @@ class MainWindow(QMainWindow):
         if hasattr(self, "term_import_button"):
             self.term_import_button.setEnabled(has_book)
 
-    def upsert_term_note(self, term: str, note: str, *, original_term: str | None = None) -> bool:
+    def upsert_term_note(
+        self,
+        term: str,
+        note: str,
+        *,
+        original_term: str | None = None,
+        aliases: list[str] | None = None,
+    ) -> bool:
         if not self.book:
             return False
         if self.store.read_only or getattr(self.store, "term_notes_read_only", False):
@@ -3451,6 +3465,7 @@ class MainWindow(QMainWindow):
             return False
         clean_term = normalize_term_text(term)
         clean_note = normalize_term_note(note)
+        clean_aliases = normalize_term_aliases(aliases or [], primary=clean_term)
         if not clean_term or not clean_note:
             return False
         all_records = self.store.state.setdefault("term_notes", {})
@@ -3460,7 +3475,10 @@ class MainWindow(QMainWindow):
         is_new_term = False
 
         existing_idx = next(
-            (i for i, item in enumerate(records) if item.get("term", "").casefold() == new_key),
+            (
+                i for i, item in enumerate(records)
+                if new_key in {name.casefold() for name in term_name_variants(item)}
+            ),
             None,
         )
         orig_idx = (
@@ -3472,16 +3490,68 @@ class MainWindow(QMainWindow):
         if orig_key:
             if orig_idx is None:
                 return False
-            if existing_idx is not None and existing_idx != orig_idx:
+            old_term = records[orig_idx].get("term", "")
+            if old_term.casefold() != new_key:
+                clean_aliases = normalize_term_aliases(
+                    [*clean_aliases, old_term],
+                    primary=clean_term,
+                )
+            reserved_names = {
+                name.casefold()
+                for idx, item in enumerate(records)
+                if idx != orig_idx
+                for name in term_name_variants(item)
+            }
+            conflict = next(
+                (name for name in [clean_term, *clean_aliases] if name.casefold() in reserved_names),
+                "",
+            )
+            if conflict:
+                self.set_status("词条名称已被其他词条使用：{name}", name=conflict)
                 return False
+            records[orig_idx]["term"] = clean_term
             records[orig_idx]["note"] = clean_note
-            clean_term = records[orig_idx]["term"]
+            records[orig_idx]["aliases"] = clean_aliases
             status_key = "已更新词条标注：{term}"
         elif existing_idx is not None:
-            records[existing_idx]["term"] = clean_term
-            records[existing_idx]["note"] = clean_note
+            existing = records[existing_idx]
+            existing_term = normalize_term_text(existing.get("term", ""))
+            merged_aliases = normalize_term_aliases(
+                [*existing.get("aliases", []), clean_term, *clean_aliases],
+                primary=existing_term,
+            )
+            reserved_names = {
+                name.casefold()
+                for idx, item in enumerate(records)
+                if idx != existing_idx
+                for name in term_name_variants(item)
+            }
+            conflict = next(
+                (
+                    name for name in [existing_term, *merged_aliases]
+                    if name.casefold() in reserved_names
+                ),
+                "",
+            )
+            if conflict:
+                self.set_status("词条名称已被其他词条使用：{name}", name=conflict)
+                return False
+            existing["note"] = clean_note
+            existing["aliases"] = merged_aliases
             status_key = "已更新词条标注：{term}"
         else:
+            reserved_names = {
+                name.casefold()
+                for item in records
+                for name in term_name_variants(item)
+            }
+            conflict = next(
+                (name for name in [clean_term, *clean_aliases] if name.casefold() in reserved_names),
+                "",
+            )
+            if conflict:
+                self.set_status("词条名称已被其他词条使用：{name}", name=conflict)
+                return False
             if len(records) >= MAX_TERM_NOTES:
                 self.set_status(
                     "本书词条标注数量已达上限（{limit} 条）。",
@@ -3493,6 +3563,7 @@ class MainWindow(QMainWindow):
                 term=clean_term,
                 note=clean_note,
                 created=datetime.now(timezone.utc).isoformat(),
+                aliases=clean_aliases,
             ))
             records.insert(0, record)
             status_key = "已添加词条标注：{term}"
@@ -3531,7 +3602,13 @@ class MainWindow(QMainWindow):
             return False
         all_records = self.store.state.get("term_notes", {})
         records = all_records.get(self.book.id, [])
-        idx = next((i for i, item in enumerate(records) if item.get("term", "").casefold() == key), None)
+        idx = next(
+            (
+                i for i, item in enumerate(records)
+                if key in {name.casefold() for name in term_name_variants(item)}
+            ),
+            None,
+        )
         if idx is None:
             return False
         removed = records.pop(idx)
@@ -3586,6 +3663,7 @@ class MainWindow(QMainWindow):
             "added": 0,
             "updated": 0,
             "skipped": 0,
+            "conflicted": 0,
             "limit_reached": False,
             "storage_limit_reached": False,
         }
@@ -3605,11 +3683,6 @@ class MainWindow(QMainWindow):
         )
         target_records = all_records.get(self.book.id, [])
         working_records = deepcopy(target_records)
-        existing_by_key = {
-            item.get("term", "").casefold(): item
-            for item in working_records
-            if isinstance(item, dict) and item.get("term")
-        }
         new_entries: list[dict] = []
         timestamp = datetime.now(timezone.utc).isoformat()
         for src in source_records:
@@ -3619,13 +3692,48 @@ class MainWindow(QMainWindow):
             note = normalize_term_note(src.get("note", ""))
             if not term or not note:
                 continue
+            aliases = normalize_term_aliases(src.get("aliases", []), primary=term)
             key = term.casefold()
             if allowed_keys is not None and key not in allowed_keys:
                 continue
-            existing = existing_by_key.get(key)
+            source_names = [term, *aliases]
+            source_keys = {name.casefold() for name in source_names}
+            candidates = [*new_entries, *working_records]
+            matches = [
+                item for item in candidates
+                if source_keys & {name.casefold() for name in term_name_variants(item)}
+            ]
+            if len(matches) > 1:
+                summary["conflicted"] += 1
+                summary["skipped"] += 1
+                continue
+            existing = matches[0] if matches else None
             if existing is not None:
                 if overwrite:
+                    existing_term = normalize_term_text(existing.get("term", ""))
+                    merged_aliases = normalize_term_aliases(
+                        [*existing.get("aliases", []), *source_names],
+                        primary=existing_term,
+                    )
+                    reserved_names = {
+                        name.casefold()
+                        for item in candidates
+                        if item is not existing
+                        for name in term_name_variants(item)
+                    }
+                    conflict = next(
+                        (
+                            name for name in [existing_term, *merged_aliases]
+                            if name.casefold() in reserved_names
+                        ),
+                        "",
+                    )
+                    if conflict:
+                        summary["conflicted"] += 1
+                        summary["skipped"] += 1
+                        continue
                     existing["note"] = note
+                    existing["aliases"] = merged_aliases
                     summary["updated"] += 1
                 else:
                     summary["skipped"] += 1
@@ -3633,9 +3741,13 @@ class MainWindow(QMainWindow):
             if len(working_records) + len(new_entries) >= MAX_TERM_NOTES:
                 summary["limit_reached"] = True
                 continue
-            copied = asdict(TermNote(term=term, note=note, created=timestamp))
+            copied = asdict(TermNote(
+                term=term,
+                note=note,
+                created=timestamp,
+                aliases=aliases,
+            ))
             new_entries.append(copied)
-            existing_by_key[key] = copied
             summary["added"] += 1
 
         accepted_entries = new_entries
@@ -3690,7 +3802,7 @@ class MainWindow(QMainWindow):
                 )
             elif updated:
                 self.set_status(
-                    "已更新 {updated} 条同名词条标注；达到存储上限 {limit} MiB，未新增词条。",
+                    "已更新 {updated} 条已有词条标注；达到存储上限 {limit} MiB，未新增词条。",
                     updated=updated, limit=MAX_TERM_NOTES_BYTES_MIB,
                     notify_in_focus=True,
                 )
@@ -3715,7 +3827,7 @@ class MainWindow(QMainWindow):
                 )
             elif updated:
                 self.set_status(
-                    "已更新 {updated} 条同名词条标注；本书已达单书 {limit} 条上限，未新增词条。",
+                    "已更新 {updated} 条已有词条标注；本书已达单书 {limit} 条上限，未新增词条。",
                     updated=updated, limit=MAX_TERM_NOTES,
                     notify_in_focus=True,
                 )
@@ -3725,14 +3837,23 @@ class MainWindow(QMainWindow):
                     limit=MAX_TERM_NOTES,
                     notify_in_focus=True,
                 )
+        elif summary["conflicted"]:
+            self.set_status(
+                "继承结果：新增 {added} 条，更新 {updated} 条，跳过 {skipped} 条（其中 {conflicted} 条名称同时匹配多个现有词条）。",
+                added=added,
+                updated=updated,
+                skipped=skipped,
+                conflicted=summary["conflicted"],
+                notify_in_focus=True,
+            )
         elif added and updated:
-            self.set_status("已继承 {added} 条词条标注，覆盖 {updated} 条同名词条。", added=added, updated=updated)
+            self.set_status("已继承 {added} 条词条标注，更新 {updated} 条已有词条。", added=added, updated=updated)
         elif added and skipped:
-            self.set_status("已继承 {added} 条词条标注（跳过 {skipped} 条同名）。", added=added, skipped=skipped)
+            self.set_status("已继承 {added} 条词条标注（跳过 {skipped} 条已有词条）。", added=added, skipped=skipped)
         elif added:
             self.set_status("已继承 {added} 条词条标注。", added=added)
         elif updated:
-            self.set_status("已更新 {updated} 条同名词条标注。", updated=updated)
+            self.set_status("已更新 {updated} 条已有词条标注。", updated=updated)
         elif skipped:
             self.set_status("所选词条已全部存在，未作修改。")
         return summary
@@ -3748,7 +3869,11 @@ class MainWindow(QMainWindow):
         if not sources:
             self.set_status("书架中暂无其他包含词条标注的书籍。")
             return False
-        existing_terms = {item.get("term", "").casefold() for item in self.get_term_notes()}
+        existing_terms = {
+            name.casefold()
+            for item in self.get_term_notes()
+            for name in term_name_variants(item)
+        }
         dialog = ImportTermNotesDialog(
             sources=sources,
             existing_terms=existing_terms,
@@ -3774,14 +3899,27 @@ class MainWindow(QMainWindow):
         clean_term = normalize_term_text(term)
         records = self.store.state.get("term_notes", {}).get(self.book.id, [])
         existing = next(
-            (item for item in records if clean_term and item.get("term", "").casefold() == clean_term.casefold()),
+            (
+                item for item in records
+                if clean_term and clean_term.casefold() in {
+                    name.casefold() for name in term_name_variants(item)
+                }
+            ),
             None,
         )
+        reserved_names = {
+            name
+            for item in records
+            if item is not existing
+            for name in term_name_variants(item)
+        }
         dialog = TermNoteDialog(
             theme=self.settings.theme,
             language=self.settings.language,
             term=existing["term"] if existing else clean_term,
             note=existing["note"] if existing else "",
+            aliases=existing.get("aliases", []) if existing else [],
+            reserved_names=reserved_names,
             editing=existing is not None,
             parent=self,
         )
@@ -3789,11 +3927,12 @@ class MainWindow(QMainWindow):
             return False
         if dialog.delete_requested and existing is not None:
             return self.remove_term_note(existing["term"])
-        new_term, new_note = dialog.values()
+        new_term, new_note, aliases = dialog.values()
         ok = self.upsert_term_note(
-            existing["term"] if existing is not None else new_term,
+            new_term,
             new_note,
             original_term=existing["term"] if existing is not None else None,
+            aliases=aliases,
         )
         if ok and not self.focus_mode and not self.moyu_mode:
             self.reading_tabs.setCurrentIndex(self._tab_terms)
