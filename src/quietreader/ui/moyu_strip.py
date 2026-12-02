@@ -87,7 +87,7 @@ class MoyuStrip(QWidget):
     exit_requested = Signal()
     context_menu_opened = Signal()
     context_menu_closed = Signal()
-    term_hovered = Signal(object, object)
+    term_hovered = Signal(object, object, str)
     term_hover_cleared = Signal()
 
     def __init__(self, parent=None):
@@ -229,7 +229,7 @@ class MoyuStrip(QWidget):
         self._pending_hover = None
         self._active_hover = (start, end, record)
         global_rect = QRect(self.mapToGlobal(local_rect.topLeft()), local_rect.size())
-        self.term_hovered.emit(record, global_rect)
+        self.term_hovered.emit(record, global_rect, self._sentence[start:end])
 
     def set_background_color(self, background_color=""):
         background_color = background_color or ""

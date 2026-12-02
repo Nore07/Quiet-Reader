@@ -79,7 +79,7 @@ class PageView(QWidget):
     resample_requested = Signal()
     visibility_requested = Signal()
     emergency_requested = Signal()
-    term_hovered = Signal(object, object)
+    term_hovered = Signal(object, object, str)
     term_hover_cleared = Signal()
     term_note_requested = Signal(str)
     term_search_requested = Signal(str)
@@ -245,7 +245,7 @@ class PageView(QWidget):
         start, end, record, anchor_rect = self._pending_hover
         self._pending_hover = None
         self._active_hover = (start, end, record)
-        self.term_hovered.emit(record, anchor_rect)
+        self.term_hovered.emit(record, anchor_rect, self.text[start:end])
 
     def _term_span_at(self, python_pos: int):
         if not self._term_spans or python_pos < 0:
