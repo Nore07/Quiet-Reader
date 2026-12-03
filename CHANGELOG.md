@@ -1,5 +1,51 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.0.0] — 2026-12-02
+
+### 简体中文
+
+QuietReader 1.0.0 是首个正式稳定版，提供本地离线的 TXT、EPUB 和 PDF 阅读，以及书架、搜索、书签、专注模式和摸鱼模式。
+
+#### 下载与升级
+
+- 便携版：[QuietReader-1.0.0-Windows-x64.zip](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-1.0.0-Windows-x64.zip)。
+- SHA-256：`f135ecc7f154ffa84ae6d2918e35a554f4e784355216b616c134b8dcea504b39`；[校验文件](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-1.0.0-Windows-x64.zip.sha256)。
+- 安装升级包：[QuietReader-Setup-1.0.0-x64.exe](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-Setup-1.0.0-x64.exe)。
+- SHA-256：`6f66d7a2756521f2c9a18028ad1a56c0b76e9a10828268de5d0a6f773e8648d9`；[校验文件](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-Setup-1.0.0-x64.exe.sha256)。
+- 从 0.1.10 原目录升级会保留 `data` 中的配置、书籍、书签和阅读进度。便携包不含个人数据；发行包未进行代码签名。
+
+#### 本次改进
+
+- **多译名词条**：一个词条说明可对应主名和多个别名。别名用英文分号分隔输入，全角分号会自动转换；修改主名时，旧名称会自动保留为别名。
+- **别名匹配与继承**：正文标记、词条筛选、跨书导入和继承均识别别名；遇到名称同时匹配多个词条时会安全跳过并报告。
+- **悬浮说明**：正文命中别名时，卡片显示“别名（主名）”和共用说明；普通阅读与摸鱼模式一致。
+- **置顶词条窗口**：专注模式的阅读窗口置顶时，添加词条对话框也保持在前。
+
+词条标注数据格式更新为版本 2；旧版版本 0/1 数据仍可读取，原有设置、书籍和阅读进度不受影响。
+
+### English
+
+QuietReader 1.0.0 is the first stable release. It provides local, offline reading for TXT, EPUB, and PDF, with a bookshelf, search, bookmarks, Focus mode, and Moyu mode.
+
+#### Downloads and upgrade
+
+- Portable package: [QuietReader-1.0.0-Windows-x64.zip](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-1.0.0-Windows-x64.zip).
+- SHA-256: `f135ecc7f154ffa84ae6d2918e35a554f4e784355216b616c134b8dcea504b39`; [checksum file](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-1.0.0-Windows-x64.zip.sha256).
+- Setup and upgrade package: [QuietReader-Setup-1.0.0-x64.exe](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-Setup-1.0.0-x64.exe).
+- SHA-256: `6f66d7a2756521f2c9a18028ad1a56c0b76e9a10828268de5d0a6f773e8648d9`; [checksum file](https://github.com/Nore07/Quiet-Reader/releases/download/v1.0.0/QuietReader-Setup-1.0.0-x64.exe.sha256).
+- An in-place upgrade from 0.1.10 preserves settings, books, bookmarks, and reading progress in `data`. The portable package excludes personal data; the packages are unsigned.
+
+#### Improvements
+
+- **Multiple term names**: one note can cover a primary name and multiple aliases. Enter aliases separated by semicolons; full-width semicolons are converted automatically. Renaming a primary term keeps its old name as an alias.
+- **Alias matching and inheritance**: body matching, term filtering, and importing or inheriting notes across books recognize aliases. Ambiguous matches are skipped and reported.
+- **Hover notes**: when an alias is matched, the card shows “alias (primary name)” with the shared note in regular reading and Moyu mode.
+- **Topmost term dialog**: the add-term dialog stays above the reader when Focus mode is pinned on top.
+
+Term-note data is now version 2. Version 0 and 1 data remain readable; existing settings, books, and reading progress are preserved.
+
+[完整变更 / Full changelog](https://github.com/Nore07/Quiet-Reader/compare/v0.1.10...v1.0.0)
+
 ## [0.1.10] — 2026-11-27
 
 ### 简体中文
