@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from quietreader.library.shelf import BOOKSHELF_DIR, SUPPORTED_SUFFIXES, ShelfError
+from quietreader.library.imports import fingerprint
 from quietreader.persistence.atomic import replace_bytes
 
 
@@ -61,6 +62,7 @@ class ShelfChange:
         self.removals = []
         self.empty_dirs = []
         self.reserved = {Path(row["path"]) for row in records}
+        self.digests = {Path(row["path"]): row.get("sha256") for row in records}
 
     def rename(self, source, target):
         self.moves.append((source, target, source.stat().st_ino))
@@ -85,6 +87,9 @@ class ShelfChange:
         source, managed = self.shelf._managed_source(path)
         if not managed:
             return
+        expected = self.digests.get(source)
+        if expected and fingerprint(source) != expected:
+            raise ShelfError("书架副本内容已改变，已取消移除以保护新文件。")
         # Leave the folder in place until commit so rollback needs only renames.
         staged = self.shelf._unique_path(
             self.shelf.unclassified, f".removed-{self.token}-{len(self.removals)}{source.suffix}",

@@ -2,6 +2,17 @@
 import os
 from pathlib import Path
 import tempfile
+from time import sleep
+
+
+def retry_busy(operation, *args, **kwargs):
+    # A virus scanner or another reader can briefly deny replacement on Windows.
+    for delay in (0.01, 0.025, 0.05):
+        try:
+            return operation(*args, **kwargs)
+        except PermissionError:
+            sleep(delay)
+    return operation(*args, **kwargs)
 
 
 def replace_bytes(path: Path, content: bytes):
@@ -16,6 +27,6 @@ def replace_bytes(path: Path, content: bytes):
             temporary.unlink(missing_ok=True)
             raise
     try:
-        os.replace(temporary, path)
+        retry_busy(os.replace, temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

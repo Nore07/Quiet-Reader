@@ -2128,9 +2128,12 @@ class MainWindow(QMainWindow):
             {**record, "_has_saved_position": record.get("id") in positions}
             for record in self.store.state["books"]
         ]
+        # Display only. Mutating operations still validate the actual file on disk.
+        categories = self.shelf_manager.categories()
+        folders = {self.shelf_manager.root / name: name for name in categories}
         self.shelf.refresh(
-            records, self.shelf_manager.categories(),
-            self.shelf_manager.category_for_path, self.settings.language,
+            records, categories,
+            lambda path: folders.get(Path(path).parent, UNCLASSIFIED), self.settings.language,
         )
 
     def _recent_activated(self, item):

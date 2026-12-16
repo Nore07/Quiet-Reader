@@ -152,3 +152,12 @@ def test_cancel_import_does_not_publish_partial_records(window, tmp_path):
     assert not window.loading and not window.store.state["books"]
     assert all(p.exists() for p in sources)
     assert not list(window.shelf_manager.root.rglob("*.txt"))
+
+
+def test_new_content_at_old_path_survives_remove(window, tmp_path):
+    row = window.add_book_paths([sample(tmp_path / "story.txt")])[0]
+    copy = Path(row["path"])
+    copy.write_text("另一份文档", encoding="utf-8")
+    assert not window.remove_shelf_book(row["id"])
+    assert copy.read_text(encoding="utf-8") == "另一份文档"
+    assert window.store.state["books"][0]["id"] == row["id"]

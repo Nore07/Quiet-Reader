@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from quietreader.domain.models import Settings
-from quietreader.persistence.atomic import replace_bytes
+from quietreader.persistence.atomic import replace_bytes, retry_busy
 from quietreader.library.change import recover_shelf
 
 VERSION = 1
@@ -310,7 +310,7 @@ class StateStore:
                 return ""
             if path.stat().st_size > limit:
                 raise ValueError("oversized recovery file")
-            value = json.loads(path.read_bytes())
+            value = json.loads(retry_busy(path.read_bytes))
             if not isinstance(value, dict):
                 raise ValueError("invalid recovery file")
             return value.get(key, "")
@@ -320,7 +320,7 @@ class StateStore:
         if notes and notes != current:
             # Validate the rollback file before replacing any user data.
             generation(self.pending, "generation", MAX_TERM_NOTES_BYTES)
-            os.replace(self.pending, self.term_notes_path)
+            retry_busy(os.replace, self.pending, self.term_notes_path)
         else:
             self.pending.unlink()
 
@@ -332,7 +332,7 @@ class StateStore:
             try:
                 if path.stat().st_size > MAX_TERM_NOTES_BYTES:
                     raise ValueError("term_notes too big")
-                value = json.loads(path.read_text(encoding="utf-8"))
+                value = json.loads(retry_busy(path.read_text, encoding="utf-8"))
                 if not isinstance(value, dict):
                     raise ValueError("invalid term_notes schema")
                 version = value.get("version", 0)
@@ -360,7 +360,13 @@ class StateStore:
                         self.term_notes_path.replace(self.term_notes_path.with_suffix(".damaged.json"))
                 loaded = True
                 break
-            except (OSError, ValueError, TypeError, RecursionError):
+            except OSError:
+                self.term_notes_read_only = True
+                self.term_notes_warning = "词条文件暂时无法访问，已保护原文件，请关闭占用它的程序后重启。"
+                self.warning = self.warning or self.term_notes_warning
+                self.state["term_notes"] = legacy_term_notes
+                return
+            except (ValueError, TypeError, RecursionError):
                 self.term_notes_warning = "词条标注数据无法读取，已保护原文件，本次不会保存词条更改。"
         if not loaded:
             if self.term_notes_path.exists():
@@ -378,7 +384,7 @@ class StateStore:
             try:
                 if path.stat().st_size > MAX_STATE_BYTES:
                     raise ValueError("state too big")
-                value = json.loads(path.read_text(encoding="utf-8"))
+                value = json.loads(retry_busy(path.read_text, encoding="utf-8"))
                 if not isinstance(value, dict):
                     raise ValueError("invalid schema")
                 version = value.get("version", 0)
@@ -424,7 +430,11 @@ class StateStore:
                     self.path.replace(self.path.with_suffix(".damaged.json")) if self.path.exists() else None
                 loaded_state = True
                 break
-            except (OSError, ValueError, TypeError, RecursionError):
+            except OSError:
+                self.read_only = True
+                self.warning = "数据文件暂时无法访问，请关闭占用它的程序后重启。本次不会保存更改。"
+                return
+            except (ValueError, TypeError, RecursionError):
                 self.warning = "保存数据无法读取，已使用默认设置；原文件保留。"
         if not loaded_state and self.path.exists():
             self.read_only = True
@@ -434,7 +444,7 @@ class StateStore:
     def _atomic_write_json(path: Path, backup: Path, content: bytes):
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            replace_bytes(backup, path.read_bytes())
+            replace_bytes(backup, retry_busy(path.read_bytes))
         replace_bytes(path, content)
 
     @staticmethod
@@ -450,7 +460,12 @@ class StateStore:
             self.save_error = self.warning
             return False
         if self.pending.exists():
-            self._recover_pair()
+            try:
+                self._recover_pair()
+            except (ValueError, TypeError, RecursionError, OSError):
+                self.read_only = True
+                self.save_error = self.warning = "未能恢复上次保存，请备份数据目录并检查文件权限。"
+                return False
         data = dict(self.state, version=VERSION)
         notes = data.pop("term_notes", {})
         dirty = not self.term_notes_read_only and (
@@ -479,7 +494,7 @@ class StateStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Keep the last usable sidecar until BOTH replacements have succeeded.
         previous = self.term_notes_path if self.term_notes_path.exists() else self.term_notes_backup
-        before = previous.read_bytes() if previous.exists() else _encode(_notes_payload({}, ""))
+        before = retry_busy(previous.read_bytes) if previous.exists() else _encode(_notes_payload({}, ""))
         replace_bytes(self.pending, before)
         try:
             self._atomic_write_json(self.term_notes_path, self.term_notes_backup, notes_bytes)

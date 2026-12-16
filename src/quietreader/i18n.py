@@ -2,6 +2,9 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "书架副本内容已改变，已取消移除以保护新文件。": "The library copy changed. Removal was cancelled to protect the new file.",
+    "词条文件暂时无法访问，已保护原文件，请关闭占用它的程序后重启。": "The notes file is unavailable. Close other programs using it and restart QuietReader.",
+    "数据文件暂时无法访问，请关闭占用它的程序后重启。本次不会保存更改。": "The data file is unavailable. Changes will not be saved. Close other programs using the file and restart QuietReader.",
     "复制诊断摘要": "Copy diagnostics",
     "备份与隐私": "Backups and privacy",
     "书籍路径、书签和词条以明文保存在本机。备份可能保留旧记录。退出后备份整个数据目录，反馈问题时仅分享诊断摘要。": "Book paths, bookmarks and term notes are stored locally in plain text. Backups may retain old records. Back up the entire data folder after quitting. Share only the diagnostics summary when reporting issues.",

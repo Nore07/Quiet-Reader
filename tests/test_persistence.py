@@ -61,3 +61,40 @@ def test_legacy_inline_notes_survive_read_only_sidecar(tmp_path):
     assert loaded.term_notes_read_only
     loaded.save()
     assert StateStore(tmp_path).state["term_notes"]["a"][0]["term"] == "A"
+
+
+def test_busy_main_file_does_not_rotate_an_older_backup(tmp_path, monkeypatch):
+    store = StateStore(tmp_path)
+    store.save()
+    store.state["last_book"] = "latest"
+    store.save()
+    read = type(store.path).read_text
+
+    def denied(path, *args, **kwargs):
+        if path == store.path:
+            raise PermissionError("busy")
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(type(store.path), "read_text", denied)
+        assert StateStore(tmp_path).read_only
+    assert StateStore(tmp_path).state["last_book"] == "latest"
+    assert not store.path.with_suffix(".damaged.json").exists()
+
+
+def test_transient_permission_failure_retries_replace(tmp_path, monkeypatch):
+    store = StateStore(tmp_path)
+    store.save()
+    replace = storage.os.replace
+    failures = []
+
+    def fail_once(src, dst):
+        if dst == store.path and not failures:
+            failures.append(dst)
+            raise PermissionError("brief sharing conflict")
+        return replace(src, dst)
+
+    monkeypatch.setattr(storage.os, "replace", fail_once)
+    store.state["last_book"] = "latest"
+    assert store.save()
+    assert failures and StateStore(tmp_path).state["last_book"] == "latest"

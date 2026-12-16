@@ -135,7 +135,9 @@ def main():
             expiry.timeout.connect(client.abort)
             expiry.start()
 
-            def receive_command(socket=client, buffer=bytearray()):
+            incoming = bytearray()
+
+            def receive_command(socket=client, buffer=incoming):
                 buffer.extend(bytes(socket.read(_MAX_MESSAGE + 1 - len(buffer))))
                 if len(buffer) < 4:
                     return
@@ -180,9 +182,12 @@ def main():
     if args.file:
         requested.insert(0, args.file)
     QTimer.singleShot(0, open_requested if requested else window.restore_last)
-    code = app.exec()
-    lock.unlock()
-    return code
+    try:
+        return app.exec()
+    finally:
+        dispatch.stop()
+        activation_server.close()
+        lock.unlock()
 
 
 if __name__ == "__main__":
