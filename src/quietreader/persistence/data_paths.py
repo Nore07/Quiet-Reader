@@ -120,7 +120,7 @@ def _rewrite_state_paths(
 
             old_id = record.get("id")
             new_path = final_bookshelf / category / relative.parts[1]
-            new_id = book_id_for_path(new_path)
+            new_id = old_id if record.get("stable_id") and old_id else book_id_for_path(new_path)
             record["path"] = str(new_path.resolve())
             record["id"] = new_id
             if isinstance(old_id, str):
@@ -273,23 +273,18 @@ def remap_relocated_shelf_paths(state: dict, data_directory: Path) -> bool:
                 continue
 
             category_path = shelf_root / category_name
-            matches = [
-                entry for entry in category_path.iterdir()
-                if entry.name.casefold() == parts[bookshelf_index + 2].casefold()
-                and not entry.is_symlink()
-                and entry.is_file()
-                and entry.suffix.lower() in SUPPORTED_SUFFIXES
-            ]
-            if len(matches) != 1:
+            candidate = category_path / parts[bookshelf_index + 2]
+            if (candidate.is_symlink() or not candidate.is_file()
+                    or candidate.suffix.lower() not in SUPPORTED_SUFFIXES):
                 continue
-            new_path = matches[0].resolve(strict=True)
+            new_path = candidate.resolve(strict=True)
             new_path.relative_to(resolved_shelf_root)
             old_resolved = old_path.resolve(strict=False)
         except (OSError, RuntimeError, ValueError, IndexError):
             continue
 
-        new_id = book_id_for_path(new_path)
         old_id = record.get("id")
+        new_id = old_id if record.get("stable_id") and old_id else book_id_for_path(new_path)
         if old_resolved == new_path and old_id == new_id:
             continue
         record["path"] = str(new_path)

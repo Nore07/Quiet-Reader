@@ -43,17 +43,17 @@ class ShelfManager:
         return self.root / UNCLASSIFIED
 
     def ensure_layout(self):
-        if self.root.is_symlink():
+        if (self.root.is_symlink() or self.root.is_junction()):
             raise ShelfError("书架目录不能是符号链接。")
         self.root.mkdir(parents=True, exist_ok=True)
         if not self.root.is_dir():
             raise ShelfError("书架路径不是文件夹。")
         self.unclassified.mkdir(exist_ok=True)
-        if self.unclassified.is_symlink():
+        if self.unclassified.is_symlink() or self.unclassified.is_junction():
             raise ShelfError("书架未分类目录不能是符号链接。")
 
     def is_managed(self, path):
-        if self.root.is_symlink():
+        if (self.root.is_symlink() or self.root.is_junction()):
             return False
         try:
             resolved = Path(path).expanduser().resolve(strict=True)
@@ -75,11 +75,11 @@ class ShelfManager:
         return resolved.parent.name
 
     def categories(self):
-        if not self.root.is_dir() or self.root.is_symlink():
+        if not self.root.is_dir() or (self.root.is_symlink() or self.root.is_junction()):
             return []
         result = []
         for entry in self.root.iterdir():
-            if entry.name.casefold() == UNCLASSIFIED.casefold() or not entry.is_dir() or entry.is_symlink():
+            if entry.name.casefold() == UNCLASSIFIED.casefold() or not entry.is_dir() or entry.is_symlink() or entry.is_junction():
                 continue
             try:
                 if entry.resolve().parent == self.root.resolve():
@@ -107,11 +107,11 @@ class ShelfManager:
             self.ensure_layout()
             return self.unclassified
         name = self.validate_category_name(name)
-        if self.root.is_symlink():
+        if (self.root.is_symlink() or self.root.is_junction()):
             raise ShelfError("书架目录不能是符号链接。")
         path = self.root / name
         try:
-            if path.resolve().parent != self.root.resolve() or path.is_symlink() or not path.is_dir():
+            if path.resolve().parent != self.root.resolve() or path.is_symlink() or path.is_junction() or not path.is_dir():
                 raise ShelfError("找不到这个书架分类。")
         except OSError:
             raise ShelfError("找不到这个书架分类。") from None
@@ -131,7 +131,7 @@ class ShelfManager:
             raise ShelfError(f"无法创建分类：{_filesystem_detail(error)}") from None
         return path
 
-    def rename_category(self, name, new_name):
+    def rename_category(self, name, new_name, *, plan=None):
         """Rename a category directory and return its books' old and new paths."""
         if name == UNCLASSIFIED:
             raise ShelfError("未分类文件夹不能重命名。")
@@ -149,7 +149,10 @@ class ShelfManager:
                 for entry in source.iterdir()
                 if entry.suffix.lower() in SUPPORTED_SUFFIXES and not entry.is_symlink() and entry.is_file()
             }
-            source.rename(destination)
+            if plan is None:
+                source.rename(destination)
+            else:
+                plan.rename(source, destination)
         except FileExistsError:
             raise ShelfError("这个分类已经存在。") from None
         except OSError as error:
@@ -157,15 +160,15 @@ class ShelfManager:
         return source, destination, paths
 
     @staticmethod
-    def _unique_path(directory, filename):
+    def _unique_path(directory, filename, reserved=()):
         candidate = directory / filename
-        if not candidate.exists():
+        if candidate not in reserved and not candidate.exists():
             return candidate
         source = Path(filename)
         index = 2
         while True:
             candidate = directory / f"{source.stem} ({index}){source.suffix}"
-            if not candidate.exists():
+            if candidate not in reserved and not candidate.exists():
                 return candidate
             index += 1
 
@@ -173,7 +176,7 @@ class ShelfManager:
         original = Path(path).expanduser()
         if original.is_symlink():
             raise ShelfError("书架中的书籍不能是符号链接。")
-        if self.root.is_symlink():
+        if (self.root.is_symlink() or self.root.is_junction()):
             raise ShelfError("书架目录不能是符号链接。")
         try:
             resolved = original.resolve(strict=True)
@@ -191,7 +194,7 @@ class ShelfManager:
             raise ShelfError("书架只支持 TXT、EPUB 和 PDF 文件。")
         return resolved, True
 
-    def add_book(self, source):
+    def add_book(self, source, *, reserved=()):
         original = Path(source).expanduser()
         try:
             resolved = original.resolve(strict=True)
@@ -204,7 +207,7 @@ class ShelfManager:
         if self.is_managed(resolved):
             return resolved
         self.ensure_layout()
-        target = self._unique_path(self.unclassified, resolved.name)
+        target = self._unique_path(self.unclassified, resolved.name, reserved)
         return self._copy_atomic(resolved, target)
 
     @staticmethod
@@ -259,7 +262,7 @@ class ShelfManager:
             raise ShelfError(f"删除书架书籍失败：{_filesystem_detail(error)}") from None
         return True
 
-    def delete_category(self, name, delete_books):
+    def category_contents(self, name):
         if name == UNCLASSIFIED:
             raise ShelfError("未分类文件夹不能删除。")
         category = self.category_path(name)
@@ -268,6 +271,10 @@ class ShelfManager:
             raise ShelfError("分类中包含子文件夹，无法安全删除或移动。")
         if any(entry.is_symlink() or not entry.is_file() or entry.suffix.lower() not in SUPPORTED_SUFFIXES for entry in entries):
             raise ShelfError("分类中包含非书籍或无法安全处理的内容。")
+        return category, entries
+
+    def delete_category(self, name, delete_books):
+        category, entries = self.category_contents(name)
         mapping = {}
         if delete_books:
             for entry in entries:
@@ -275,7 +282,9 @@ class ShelfManager:
                     raise ShelfError("分类中包含子文件夹，无法安全删除或移动。")
                 mapping[entry.resolve()] = None
             try:
-                shutil.rmtree(category)
+                for entry in entries:
+                    self.remove_book(entry)
+                category.rmdir()
             except OSError as error:
                 raise ShelfError(f"删除分类失败：{_filesystem_detail(error)}") from None
             return mapping
@@ -284,7 +293,7 @@ class ShelfManager:
         moved = []
         try:
             for entry in entries:
-                if not entry.is_file() or entry.is_symlink():
+                if not entry.is_file() or entry.is_symlink() or entry.is_junction():
                     raise ShelfError("分类中包含无法安全移动的内容。")
                 destination = self._unique_path(self.unclassified, entry.name)
                 entry.rename(destination)

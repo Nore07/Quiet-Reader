@@ -7,7 +7,7 @@ import posixpath
 import re
 import unicodedata
 import zipfile
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from html.entities import name2codepoint as _HTML_NAMED_ENTITIES
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
@@ -1277,12 +1277,14 @@ def load_book(file: str | Path, encoding="auto") -> Book:
             if len(data) > MAX_FILE:
                 raise ImportError("文件超过 64 MiB，当前版本暂不支持。")
             text, detected = decode_text(data, encoding)
-            return Book(book_id, str(path), path.stem, sections=_parse_validated_txt(text), encoding=detected)
+            return Book(book_id, str(path), path.stem, sections=_parse_validated_txt(text), encoding=detected, digest=sha256(data).hexdigest())
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
         if path.suffix.lower() == ".pdf":
             title, author, sections, page_list, metadata = _load_pdf(path)
-            return Book(book_id, str(path), title, author, sections, "PDF", page_list=page_list, **metadata)
+            return Book(book_id, str(path), title, author, sections, "PDF", page_list=page_list, digest=digest, **metadata)
         title, author, sections, navigation, metadata = _load_epub(path)
-        return Book(book_id, str(path), title, author, sections, "EPUB", navigation["toc"], navigation["page_list"], navigation["landmarks"], **metadata)
+        return Book(book_id, str(path), title, author, sections, "EPUB", navigation["toc"], navigation["page_list"], navigation["landmarks"], digest=digest, **metadata)
     except ImportError:
         raise
     except (OSError, ValueError):

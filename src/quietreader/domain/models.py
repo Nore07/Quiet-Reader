@@ -59,6 +59,7 @@ class Book:
     publication_date: str = ""
     description: str = ""
     cover: bytes = b""
+    digest: str = ""
 
 
 @dataclass

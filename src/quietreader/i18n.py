@@ -2,6 +2,17 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "书架操作未能恢复，请备份数据目录并检查文件。": "Library recovery failed. Back up the data directory and check the files.",
+    "书籍原位置已被占用，无法自动恢复。": "The original location is occupied. Automatic recovery stopped.",
+    "书架文件已改变，无法自动恢复。": "Library files changed. Automatic recovery stopped.",
+    "书架操作尚未恢复，请重启阅读器。": "A library operation is pending recovery. Restart QuietReader.",
+    "书架操作过大，请分批处理。": "Too many library changes. Try smaller batches.",
+    "书架记录已保存，但文件清理未完成，请检查数据目录。": "Library changes were saved, but cleanup is incomplete. Check the data directory.",
+    "分类内有未登记的书籍，请先将书籍移回未分类。": "This folder contains unlisted books. Move its books to Uncategorized first.",
+    "书架副本内容已改变，请先恢复原书，或从其他目录导入新书。": "The library copy changed. Restore the original or import the new book from another folder.",
+    "正在添加书籍…": "Adding books…",
+    "已取消添加书籍。": "Import cancelled.",
+    "已添加 {count} 本书到书架，跳过 {skipped} 项。": "Added {count} books. Skipped {skipped} items.",
     "未能恢复上次保存，请备份数据目录并检查文件权限。": "Recovery failed. Back up your data directory and check permissions.",
     "书架和阅读记录超过存储容量，未保存。请备份数据目录。": "Library storage limit reached. Changes were not saved. Back up your data directory.",
     "词条标注超过存储容量，未保存。": "Term note storage limit reached. Changes were not saved.",

@@ -2,10 +2,11 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
-import tempfile
 from uuid import uuid4
 
 from quietreader.domain.models import Settings
+from quietreader.persistence.atomic import replace_bytes
+from quietreader.library.change import recover_shelf
 
 VERSION = 1
 TERM_NOTES_VERSION = 2
@@ -250,23 +251,6 @@ def _term_notes_payload_size(raw: dict) -> int:
     return len(_encode(_notes_payload(_clean_term_notes(raw), "0" * 32)))
 
 
-def _replace_bytes(path: Path, content: bytes):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        except OSError:
-            stream.close()
-            temporary.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def initial_state():
     return {
         "version": VERSION,
@@ -309,6 +293,12 @@ class StateStore:
             self.read_only = True
             return
         self._load()
+        if not self.read_only:
+            try:
+                recover_shelf(self.path.parent, self.state.get("shelf_generation"))
+            except (OSError, TypeError, ValueError, RecursionError, RuntimeError):
+                self.read_only = True
+                self.warning = "书架操作未能恢复，请备份数据目录并检查文件。"
 
     def _recover_pair(self):
         """The main file commits a generation. Undo a sidecar left ahead by a crash."""
@@ -402,6 +392,8 @@ class StateStore:
                 clean = initial_state()
                 clean["settings"] = Settings.from_dict(value.get("settings")).to_dict()
                 clean["books"] = _clean_books(books)
+                if isinstance(value.get("shelf_generation"), str):
+                    clean["shelf_generation"] = value["shelf_generation"]
                 clean["positions"] = {k: p for k, p in positions.items() if isinstance(k, str) and isinstance(p, dict) and isinstance(p.get("section_id"), str) and type(p.get("offset")) is int}
                 clean["bookmarks"] = _clean_bookmarks(value.get("bookmarks", {}))
                 clean["jump_history"] = _clean_jump_history(value.get("jump_history", {}))
@@ -442,8 +434,8 @@ class StateStore:
     def _atomic_write_json(path: Path, backup: Path, content: bytes):
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            _replace_bytes(backup, path.read_bytes())
-        _replace_bytes(path, content)
+            replace_bytes(backup, path.read_bytes())
+        replace_bytes(path, content)
 
     @staticmethod
     def term_notes_fit_storage_limit(term_notes: dict) -> bool:
@@ -488,7 +480,7 @@ class StateStore:
         # Keep the last usable sidecar until BOTH replacements have succeeded.
         previous = self.term_notes_path if self.term_notes_path.exists() else self.term_notes_backup
         before = previous.read_bytes() if previous.exists() else _encode(_notes_payload({}, ""))
-        _replace_bytes(self.pending, before)
+        replace_bytes(self.pending, before)
         try:
             self._atomic_write_json(self.term_notes_path, self.term_notes_backup, notes_bytes)
             self._atomic_write_json(self.path, self.backup, state_bytes)
@@ -501,7 +493,7 @@ class StateStore:
         try:
             self.pending.unlink()
             if not self.term_notes_backup.exists():
-                _replace_bytes(self.term_notes_backup, notes_bytes)
+                replace_bytes(self.term_notes_backup, notes_bytes)
         except OSError:
             # Already committed. Recovery can discard a leftover marker next time.
             pass

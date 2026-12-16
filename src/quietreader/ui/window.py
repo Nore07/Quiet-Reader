@@ -22,12 +22,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QInputDialog, QLineEdit,
-    QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
+    QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QProgressDialog,
     QSizeGrip, QSizePolicy, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate,
     QSystemTrayIcon, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from quietreader.content.local import ENCODINGS, ImportError as BookImportError, load_book, read_epub_title
+from quietreader.content.local import ENCODINGS, ImportError as BookImportError, load_book
 from quietreader.desktop.color_picker import DesktopColorPicker, sample_window_perimeter
 from quietreader.desktop.geometry import visible_bounds
 from quietreader.desktop.hotkey import GlobalHotkey
@@ -58,7 +58,9 @@ from quietreader.persistence.store import (
     MAX_TERM_NOTES, MAX_TERM_NOTES_BYTES_MIB, MAX_TERM_TEXT,
     normalize_term_aliases, normalize_term_note, normalize_term_text, term_name_variants,
 )
-from quietreader.library.shelf import SUPPORTED_SUFFIXES, ShelfError, ShelfManager, UNCLASSIFIED, book_id_for_path
+from quietreader.library.change import ShelfChange
+from quietreader.library.imports import prepare_books
+from quietreader.library.shelf import SUPPORTED_SUFFIXES, ShelfError, ShelfManager, UNCLASSIFIED
 from quietreader.ui.shelf import ShelfPanel, display_title_for_record
 from quietreader.updates import ReleaseChecker, automatic_check_due
 
@@ -135,6 +137,30 @@ class ImportTask(QRunnable):
             self.signals.failed.emit("导入失败，文件结构可能不受支持。请检查文件后重试。", False)
         finally:
             self.signals.finished.emit()
+
+
+class BatchSignals(QObject):
+    progress = Signal(int)
+    finished = Signal(object)
+
+
+class ShelfImportTask(QRunnable):
+    def __init__(self, shelf, records, paths):
+        super().__init__()
+        self.shelf = shelf
+        self.records = records
+        self.paths = paths
+        self.cancel = Event()
+        self.signals = BatchSignals()
+        self.result = None
+
+    def run(self):
+        try:
+            self.result = prepare_books(
+                self.shelf, self.records, self.paths, self.cancel, self.signals.progress.emit,
+            )
+        finally:
+            self.signals.finished.emit(self.result)
 
 
 class BookSearchSignals(QObject):
@@ -899,6 +925,7 @@ class MainWindow(QMainWindow):
         self.moyu_hotkeys = []
         self._shortcut_capture_active = False
         self.worker = None
+        self.batch_task = None
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.search_pool = QThreadPool(self)
@@ -1693,109 +1720,75 @@ class MainWindow(QMainWindow):
             self.store.state["last_browse_dir"] = self._last_browse_dir
             self.schedule_save()
         if files:
-            self.add_book_paths(files)
+            self.start_shelf_import(files)
 
-    @staticmethod
-    def _embedded_book_title(path):
-        if Path(path).suffix.lower() != ".epub":
-            return None
-        try:
-            return read_epub_title(path)
-        except BookImportError:
-            return None
+    def start_shelf_import(self, paths, open_after=False, skipped_count=0):
+        if self.closed or self.loading or self.store.read_only or not paths:
+            return
+        self.loading = True
+        self.open_button.setEnabled(False)
+        self.batch_task = ShelfImportTask(self.shelf_manager, [dict(r) for r in self.store.state["books"]], paths)
+        self.batch_options = open_after, skipped_count
+        self.batch_progress = QProgressDialog(self.t("正在添加书籍…"), self.t("取消"), 0, len(paths), self)
+        self.batch_progress.setWindowTitle("QuietReader")
+        self.batch_progress.setMinimumDuration(400)
+        self.batch_progress.setAutoClose(False)
+        self.batch_progress.setAutoReset(False)
+        self.batch_progress.canceled.connect(self.batch_task.cancel.set)
+        self.batch_progress.setValue(0)
+        self.batch_task.signals.progress.connect(self.batch_progress.setValue)
+        self.batch_task.signals.finished.connect(self._batch_finished)
+        self.pool.start(self.batch_task)
 
-    def _import_book_title(self, path):
-        return self._embedded_book_title(path) or Path(path).stem
+    def _batch_finished(self, result):
+        if self.closed or self.batch_task is None:
+            return
+        cancelled = self.batch_task.cancel.is_set()
+        self.batch_task = None
+        self.batch_progress.reset()
+        self.batch_progress.deleteLater()
+        self.loading = False
+        self.open_button.setEnabled(True)
+        if result is None:
+            self.set_status("导入失败，文件结构可能不受支持。请检查文件后重试。")
+            return
+        if cancelled or result.cancelled:
+            result.discard(self.shelf_manager)
+            self.set_status("已取消添加书籍。")
+            return
+        open_after, skipped = self.batch_options
+        added = self._commit_import(result, open_after, skipped)
+        if added and not open_after and self.main_pages.currentWidget() is self.shelf:
+            self.shelf.reveal_book(added[0]["id"])
 
     def add_book_paths(self, paths, open_after=False, skipped_count=0):
-        if self.loading or self.store.read_only:
-            if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+        if self.closed or self.loading or self.store.read_only:
             return []
-        added = []
-        new_count = 0
-        try:
-            for source in paths:
-                try:
-                    source_path = Path(source).expanduser().resolve(strict=True)
-                except (OSError, RuntimeError):
-                    raise ShelfError("书籍文件不存在或无法访问。") from None
-                source_key = str(source_path).casefold()
-                existing = next((
-                    record for record in self.store.state["books"]
-                    if str(record.get("source_path", "")).casefold() == source_key
-                ), None)
-                if existing and self.shelf_manager.is_managed(existing["path"]):
-                    embedded_title = self._embedded_book_title(existing["path"])
-                    if embedded_title:
-                        existing["title"] = embedded_title
-                    added.append(existing)
-                    continue
-                if existing:
-                    managed_path = self.shelf_manager.add_book(source_path)
-                    self._remap_shelf_book(existing, managed_path)
-                    existing["source_path"] = str(source_path)
-                    existing["title"] = self._import_book_title(managed_path)
-                    added.append(existing)
-                    new_count += 1
-                    continue
-                existing = next((
-                    record for record in self.store.state["books"]
-                    if str(Path(record["path"]).expanduser().resolve()).casefold() == source_key
-                ), None)
-                if existing and self.shelf_manager.is_managed(existing["path"]):
-                    embedded_title = self._embedded_book_title(existing["path"])
-                    if embedded_title:
-                        existing["title"] = embedded_title
-                    added.append(existing)
-                    continue
-                managed_path = self.shelf_manager.add_book(source_path)
-                if existing:
-                    self._remap_shelf_book(existing, managed_path)
-                    existing["source_path"] = str(source_path)
-                    existing["title"] = self._import_book_title(managed_path)
-                    added.append(existing)
-                    new_count += 1
-                    continue
-                book_id = book_id_for_path(managed_path)
-                record = {
-                    "id": book_id,
-                    "path": str(managed_path),
-                    "title": self._import_book_title(managed_path),
-                    "author": "",
-                    "encoding": {".epub": "EPUB", ".pdf": "PDF"}.get(managed_path.suffix.lower(), "auto"),
-                    "last_read": "",
-                    "source_path": str(source_path),
-                }
-                current = next((item for item in self.store.state["books"] if item["id"] == book_id), None)
-                if current:
-                    current.update(record)
-                    record = current
-                else:
-                    self.store.state["books"].insert(0, record)
-                    self.store.state["books"] = self.store.state["books"][:MAX_BOOK_RECORDS]
-                new_count += 1
-                added.append(record)
-        except (OSError, ShelfError) as error:
+        batch = prepare_books(self.shelf_manager, self.store.state["books"], paths, Event(), lambda _: None)
+        return self._commit_import(batch, open_after, skipped_count)
+
+    def _commit_import(self, batch, open_after, skipped_count):
+        count = len(batch.created)
+        if count:
+            previous = self.store.state["books"]
+            self.store.state["books"] = list(reversed(batch.created)) + previous
+            if not self.save_state():
+                self.store.state["books"] = previous
+                batch.discard(self.shelf_manager)
+                return []
             self._refresh_shelf()
-            self.save_state()
-            self._set_shelf_error(error)
-            return added
-        self._refresh_shelf()
-        self.save_state()
-        if new_count and skipped_count:
-            self.set_status("已添加 {count} 本书到书架，已跳过 {skipped} 个不支持的项目。", count=new_count, skipped=skipped_count)
-        elif new_count:
-            self.set_status("已添加 {count} 本书到书架。", count=new_count)
-        elif added and skipped_count:
-            self.set_status("所选书籍已在书架中，已跳过 {skipped} 个不支持的项目。", skipped=skipped_count)
-        elif added:
+        skipped = skipped_count + len(batch.errors)
+        if skipped and not batch.added and batch.errors:
+            self._set_shelf_error(ShelfError(batch.errors[0]))
+        elif skipped:
+            self.set_status("已添加 {count} 本书到书架，跳过 {skipped} 项。", count=count, skipped=skipped)
+        elif count:
+            self.set_status("已添加 {count} 本书到书架。", count=count)
+        elif batch.added:
             self.set_status("所选书籍已在书架中。")
-        if open_after and added:
-            record = added[0]
-            encoding = record.get("encoding", "auto")
-            self.load_path(record["path"], encoding if encoding in ENCODINGS else "auto")
-        return added
+        if open_after and batch.added:
+            self.open_shelf_book(batch.added[0]["id"])
+        return batch.added
 
     def open_shelf_book(self, book_id):
         record = next((item for item in self.store.state["books"] if item["id"] == book_id), None)
@@ -1848,6 +1841,12 @@ class MainWindow(QMainWindow):
         if record.get("title_override") == previous_override:
             return False
 
+        if not self.save_state():
+            if previous_override is None:
+                record.pop("title_override", None)
+            else:
+                record["title_override"] = previous_override
+            return False
         self._refresh_shelf()
         if self.book and self.book.id == book_id:
             self.setWindowTitle(f"{display_title} · QuietReader")
@@ -1860,7 +1859,6 @@ class MainWindow(QMainWindow):
             self.set_status("已恢复原书名：{title}", title=display_title)
         else:
             self.set_status("书名显示已更新：{title}", title=display_title)
-        self.save_state()
         return True
 
     def create_shelf_category(self, name):
@@ -1875,7 +1873,6 @@ class MainWindow(QMainWindow):
             self._set_shelf_error(error)
             return None
         self._refresh_shelf()
-        self.save_state()
         self.set_status("已创建分类“{name}”。", name=path.name)
         return path
 
@@ -1896,172 +1893,129 @@ class MainWindow(QMainWindow):
         if accepted:
             self.rename_shelf_category(category, name)
 
+    def _commit_shelf_change(self, plan, mapping):
+        if not self.save_state():
+            return False
+        previous = self.store.state
+        opened = self.book
+        next_state = deepcopy(previous)
+        next_state["shelf_generation"] = plan.token
+        removed = set()
+        for row in next_state["books"]:
+            old_path = Path(row["path"])
+            if old_path not in mapping:
+                continue
+            target = mapping[old_path]
+            if target is None:
+                removed.add(row["id"])
+            else:
+                row.update(path=str(target), stable_id=True)
+        if removed:
+            if self.store.term_notes_read_only:
+                self.set_status(self._term_notes_read_only_warning())
+                return False
+            next_state["books"] = [r for r in next_state["books"] if r["id"] not in removed]
+            for key in ("positions", "bookmarks", "jump_history", "forward_history", "term_notes"):
+                for book_id in removed:
+                    next_state[key].pop(book_id, None)
+            if next_state["last_book"] in removed:
+                next_state["last_book"] = ""
+        saved = False
+        try:
+            plan.apply()
+            self.store.state = next_state
+            if opened and opened.id in removed:
+                self.book = None
+            saved = self.save_state()
+        except (OSError, ValueError, RuntimeError) as error:
+            self._set_shelf_error(error)
+        finally:
+            if not saved:
+                self.store.state = previous
+                self.book = opened
+                try:
+                    plan.rollback()
+                except (OSError, ValueError, RuntimeError):
+                    self.store.read_only = True
+                    self.store.warning = "书架操作未能恢复，请备份数据目录并检查文件。"
+                    self.set_status(self.store.warning)
+        if not saved:
+            return False
+        if opened and opened.id in removed:
+            self._clear_current_book()
+        elif opened and Path(opened.path) in mapping:
+            opened.path = str(mapping[Path(opened.path)])
+        try:
+            plan.finish()
+        except (OSError, ShelfError):
+            self.set_status("书架记录已保存，但文件清理未完成，请检查数据目录。")
+            self._refresh_shelf()
+            return False
+        self._refresh_shelf()
+        return True
+
     def rename_shelf_category(self, category, name):
         if self.loading or self.store.read_only:
             return False
+        plan = ShelfChange(self.shelf_manager, self.store.state["books"])
         try:
-            source, target, paths = self.shelf_manager.rename_category(category, name)
+            source, target, paths = self.shelf_manager.rename_category(category, name, plan=plan)
         except (OSError, ShelfError) as error:
             self._set_shelf_error(error)
             return False
         if source.name == target.name:
             return True
-
-        previous_state = deepcopy(self.store.state)
-        open_book = (self.book.id, self.book.path) if self.book else None
-        for record in self.store.state["books"]:
-            try:
-                old_path = Path(record["path"]).expanduser().resolve()
-            except (OSError, RuntimeError):
-                continue
-            if old_path in paths:
-                self._remap_shelf_book(record, paths[old_path])
-        if not self.save_state():
-            try:
-                self.shelf_manager.rename_category(target.name, source.name)
-            except (OSError, ShelfError) as error:
-                self.set_status("分类改名后保存失败，无法恢复原分类：{error}", error=str(error))
-            else:
-                self.store.state = previous_state
-                if self.book and open_book:
-                    self.book.id, self.book.path = open_book
-            self._refresh_shelf()
+        if not self._commit_shelf_change(plan, paths):
             return False
-
-        self._refresh_shelf()
         self.shelf.select_category(target.name)
         self.set_status("分类“{old}”已更名为“{name}”。", old=source.name, name=target.name)
         return True
 
-    def _remap_shelf_book(self, record, new_path):
-        old_id = record["id"]
-        new_id = book_id_for_path(new_path)
-        record["id"] = new_id
-        record["path"] = str(new_path)
-        positions = self.store.state.setdefault("positions", {})
-        bookmarks = self.store.state.setdefault("bookmarks", {})
-        term_notes = self.store.state.setdefault("term_notes", {})
-        for mapping in (positions, bookmarks, term_notes):
-            if old_id in mapping:
-                previous = mapping.pop(old_id)
-                mapping.setdefault(new_id, previous)
-        jump_history = self.store.state.setdefault("jump_history", {})
-        if old_id in jump_history:
-            previous = jump_history.pop(old_id)
-            jump_history.setdefault(new_id, previous)
-        forward_history = self.store.state.setdefault("forward_history", {})
-        if old_id in forward_history:
-            previous = forward_history.pop(old_id)
-            forward_history.setdefault(new_id, previous)
-        if self.store.state.get("last_book") == old_id:
-            self.store.state["last_book"] = new_id
-        if self.book and self.book.id == old_id:
-            self.book.id = new_id
-            self.book.path = str(new_path)
-        return new_id
-
     def move_shelf_books(self, book_ids, category):
         if self.store.read_only or self.loading:
-            if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return
-        if isinstance(book_ids, str):
-            book_ids = [book_ids]
-        selected_ids = list(dict.fromkeys(book_ids))
-        records_by_id = {item["id"]: item for item in self.store.state["books"]}
-        records = [records_by_id[book_id] for book_id in selected_ids if book_id in records_by_id]
-        if not records:
-            return
+        ids = {book_ids} if isinstance(book_ids, str) else set(book_ids)
+        records = self.store.state["books"]
+        plan = ShelfChange(self.shelf_manager, records)
+        mapping = {}
         try:
-            self.save_state()
+            for record in records:
+                if record["id"] not in ids:
+                    continue
+                old = Path(record["path"])
+                target = plan.move(old, category)
+                if old != target:
+                    mapping[old] = target
         except (OSError, ShelfError) as error:
             self._set_shelf_error(error)
             return
-
-        moved_records = []
-        failures = []
-        for record in records:
-            old_path = record["path"]
-            try:
-                was_managed = self.shelf_manager.is_managed(old_path)
-                if was_managed and self.shelf_manager.category_for_path(old_path) == category:
-                    continue
-                new_path = self.shelf_manager.move_book(old_path, category)
-            except (OSError, ShelfError) as error:
-                failures.append(error)
-                continue
-            self._remap_shelf_book(record, new_path)
-            if not was_managed:
-                record.setdefault("source_path", old_path)
-            moved_records.append(record)
-
-        if moved_records:
-            self._refresh_shelf()
-            try:
-                self.save_state()
-            except (OSError, ShelfError) as error:
-                self._set_shelf_error(error)
-                return
-
-        if failures:
-            if moved_records:
-                self.set_status(
-                    "已将 {moved} 本书移动到“{category}”；另有 {failed} 本失败：{error}",
-                    moved=len(moved_records), failed=len(failures), category=category,
-                    error=str(failures[0]),
-                    toast_action_text="查看分类",
-                    toast_action=lambda target=category: self.show_shelf_category(target),
-                )
-            elif len(records) == 1:
-                self._set_shelf_error(failures[0])
-            else:
-                self.set_status("移动 {count} 本书失败：{error}", count=len(failures), error=str(failures[0]))
-            return
-        if not moved_records:
+        if not mapping:
             self.set_status("所选书籍已在此分类中。")
             return
-        if len(records) == 1:
-            record = moved_records[0]
-            title = display_title_for_record(record)
+        if self._commit_shelf_change(plan, mapping):
             self.set_status(
-                "已将《{title}》移动到“{category}”。", title=title, category=category,
-                toast_action_text="查看分类",
-                toast_action=lambda target=category: self.show_shelf_category(target),
-            )
-        else:
-            self.set_status(
-                "已将 {count} 本书移动到“{category}”。", count=len(moved_records), category=category,
+                "已将 {count} 本书移动到“{category}”。", count=len(mapping), category=category,
                 toast_action_text="查看分类",
                 toast_action=lambda target=category: self.show_shelf_category(target),
             )
 
     def remove_shelf_book(self, book_id):
         if self.store.read_only or self.loading:
-            if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return False
-        record = next((item for item in self.store.state["books"] if item["id"] == book_id), None)
+        records = self.store.state["books"]
+        record = next((row for row in records if row["id"] == book_id), None)
         if record is None:
             return False
-        if self.book and self.book.id == book_id:
-            self.save_state()
+        path = Path(record["path"])
+        plan = ShelfChange(self.shelf_manager, records)
         try:
-            self.shelf_manager.remove_book(record["path"])
+            if path.exists():
+                plan.remove(path)
         except (OSError, ShelfError) as error:
             self._set_shelf_error(error)
             return False
-        self.store.state["books"] = [item for item in self.store.state["books"] if item["id"] != book_id]
-        self.store.state.get("positions", {}).pop(book_id, None)
-        self.store.state.get("bookmarks", {}).pop(book_id, None)
-        self.store.state.get("jump_history", {}).pop(book_id, None)
-        self.store.state.get("forward_history", {}).pop(book_id, None)
-        self.store.state.get("term_notes", {}).pop(book_id, None)
-        if self.store.state.get("last_book") == book_id:
-            self.store.state["last_book"] = ""
-        if self.book and self.book.id == book_id:
-            self._clear_current_book()
-        self._refresh_shelf()
-        self.save_state()
+        if not self._commit_shelf_change(plan, {path: None}):
+            return False
         self.set_status("已从书架移除《{title}》。", title=display_title_for_record(record))
         return True
 
@@ -2095,40 +2049,26 @@ class MainWindow(QMainWindow):
 
     def delete_shelf_category(self, category, delete_books=False):
         if self.store.read_only or self.loading:
-            if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return False
-        self.save_state()
+        records = self.store.state["books"]
+        plan = ShelfChange(self.shelf_manager, records)
+        mapping = {}
         try:
-            mapping = self.shelf_manager.delete_category(category, delete_books)
+            folder, entries = self.shelf_manager.category_contents(category)
+            for path in entries:
+                if delete_books:
+                    if path not in plan.reserved:
+                        raise ShelfError("分类内有未登记的书籍，请先将书籍移回未分类。")
+                    plan.remove(path)
+                    mapping[path] = None
+                else:
+                    mapping[path] = plan.move(path, UNCLASSIFIED)
+            plan.empty_dirs.append(folder)
         except (OSError, ShelfError) as error:
             self._set_shelf_error(error)
             return False
-        for record in list(self.store.state["books"]):
-            old_path = Path(record["path"]).expanduser()
-            try:
-                resolved = old_path.resolve()
-            except OSError:
-                resolved = old_path
-            if resolved not in mapping:
-                continue
-            new_path = mapping[resolved]
-            if new_path is None:
-                book_id = record["id"]
-                self.store.state["books"].remove(record)
-                self.store.state.get("positions", {}).pop(book_id, None)
-                self.store.state.get("bookmarks", {}).pop(book_id, None)
-                self.store.state.get("jump_history", {}).pop(book_id, None)
-                self.store.state.get("forward_history", {}).pop(book_id, None)
-                self.store.state.get("term_notes", {}).pop(book_id, None)
-                if self.store.state.get("last_book") == book_id:
-                    self.store.state["last_book"] = ""
-                if self.book and self.book.id == book_id:
-                    self._clear_current_book()
-            else:
-                self._remap_shelf_book(record, new_path)
-        self._refresh_shelf()
-        self.save_state()
+        if not self._commit_shelf_change(plan, mapping):
+            return False
         self.set_status("已删除分类“{name}”。", name=category)
         return True
 
@@ -2215,6 +2155,12 @@ class MainWindow(QMainWindow):
     def _loaded(self, book):
         if self.closed:
             return
+        record = next((row for row in self.store.state["books"] if Path(row["path"]) == Path(book.path)), None)
+        if record:
+            if book.digest and record.get("sha256", book.digest) != book.digest:
+                self.set_status("书架副本内容已改变，请先恢复原书，或从其他目录导入新书。")
+                return
+            book.id = record["id"]
         prev_book_id = self.book.id if self.book else None
         self.reader.clear_section_cache()
         self._jump_history.clear()
@@ -2234,7 +2180,6 @@ class MainWindow(QMainWindow):
         self._hide_term_hover()
         self.book = book
         self._restore_jump_history(book)
-        record = next((item for item in self.store.state["books"] if item["id"] == book.id), None)
         title_override = record.get("title_override") if record else None
         display_title = title_override if isinstance(title_override, str) and title_override.strip() else book.title
         self.show_reading_page()
@@ -2284,7 +2229,9 @@ class MainWindow(QMainWindow):
         if record is None:
             record = {"id": book.id, "path": book.path, "title": book.title, "author": book.author, "encoding": book.encoding, "last_read": ""}
         record.update({"id": book.id, "path": book.path, "title": book.title, "author": book.author, "encoding": book.encoding, "last_read": datetime.now(timezone.utc).isoformat()})
-        self.store.state["books"] = [record] + [item for item in self.store.state["books"] if item["id"] != book.id][:MAX_BOOK_RECORDS - 1]
+        if book.digest:
+            record["sha256"] = book.digest
+        self.store.state["books"] = [record] + [item for item in self.store.state["books"] if item["id"] != book.id]
         self.store.state["last_book"] = book.id
         self._update_progress()
         self._refresh_shelf()
@@ -5597,9 +5544,7 @@ class MainWindow(QMainWindow):
             self.set_status("拖放仅支持本地 TXT、EPUB 或 PDF 文件。")
             return
         open_after = self.book is None and self.main_pages.currentWidget() is self.reader_page
-        added = self.add_book_paths(valid_paths, open_after=open_after, skipped_count=skipped)
-        if added and not open_after and self.main_pages.currentWidget() is self.shelf:
-            self.shelf.reveal_book(added[0]["id"])
+        self.start_shelf_import(valid_paths, open_after=open_after, skipped_count=skipped)
 
     def eventFilter(self, watched, event):
         event_type = event.type()
@@ -5711,7 +5656,12 @@ class MainWindow(QMainWindow):
         self.closed = True
         self._invalidate_book_search_requests()
         self.search_pool.waitForDone()
+        if self.batch_task is not None:
+            self.batch_task.cancel.set()
         self.pool.waitForDone()
+        if self.batch_task is not None and self.batch_task.result is not None:
+            self.batch_task.result.discard(self.shelf_manager)
+            self.batch_task = None
         if self.hotkey:
             self.hotkey.close()
         if self.emergency_hotkey:
