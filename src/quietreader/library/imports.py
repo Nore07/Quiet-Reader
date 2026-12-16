@@ -22,9 +22,10 @@ class Batch:
     cancelled: bool = False
 
     def discard(self, shelf):
-        for path, identity in self.copies:
+        for path, identity, digest in self.copies:
             try:
-                if path.stat().st_ino == identity and shelf.is_managed(path):
+                if (path.stat().st_ino == identity and shelf.is_managed(path)
+                        and fingerprint(path) == digest):
                     shelf.remove_book(path)
             except (OSError, ShelfError):
                 # Never touch a changed or external file.
@@ -72,7 +73,7 @@ def prepare_books(shelf, records, paths, cancel, progress):
                 title = local.read_epub_title(path) or title
             managed = shelf.add_book(path, reserved=by_path)
             if managed != path:
-                result.copies.append((managed, managed.stat().st_ino))
+                result.copies.append((managed, managed.stat().st_ino, digest))
             record = {
                 "id": uuid4().hex, "stable_id": True, "sha256": digest,
                 "path": str(managed), "source_path": str(path),

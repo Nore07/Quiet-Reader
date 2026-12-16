@@ -214,6 +214,8 @@ class ShelfManager:
     def _copy_atomic(source, destination):
         temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
         try:
+            if shutil.disk_usage(destination.parent).free < source.stat().st_size:
+                raise ShelfError("书架所在磁盘空间不足，无法复制书籍。")
             shutil.copy2(source, temporary)
             temporary.rename(destination)
             return destination

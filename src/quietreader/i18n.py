@@ -2,6 +2,7 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "书架所在磁盘空间不足，无法复制书籍。": "There is not enough disk space to copy the book to the library.",
     "未能确认书籍已转交，请在已打开的阅读器中查看或手动添加。": "Could not confirm delivery. Check the open reader and add the book manually if needed.",
     "书架副本内容已改变，已取消移除以保护新文件。": "The library copy changed. Removal was cancelled to protect the new file.",
     "词条文件暂时无法访问，已保护原文件，请关闭占用它的程序后重启。": "The notes file is unavailable. Close other programs using it and restart QuietReader.",

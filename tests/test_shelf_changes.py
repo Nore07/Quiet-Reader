@@ -161,3 +161,28 @@ def test_new_content_at_old_path_survives_remove(window, tmp_path):
     assert not window.remove_shelf_book(row["id"])
     assert copy.read_text(encoding="utf-8") == "另一份文档"
     assert window.store.state["books"][0]["id"] == row["id"]
+
+
+def test_no_copy_starts_if_shelf_volume_is_full(window, tmp_path, monkeypatch):
+    import shutil
+    from types import SimpleNamespace
+
+    original = sample(tmp_path / "source.txt")
+    existing = window.add_book_paths([original])[0]
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+    monkeypatch.setattr(shutil, "copy2", lambda *_: pytest.fail("copy started on a full disk"))
+    assert window.add_book_paths([original])[0]["id"] == existing["id"]
+    assert not window.add_book_paths([sample(tmp_path / "another.txt")])
+    assert window.store.state["books"] == [existing]
+
+
+def test_cancel_preserves_modified_import_copy(window, tmp_path):
+    from threading import Event
+    from quietreader.library.imports import prepare_books
+
+    shelf = window.shelf_manager
+    batch = prepare_books(shelf, [], [sample(tmp_path / "book.txt")], Event(), lambda _: None)
+    target = Path(batch.created[0]["path"])
+    target.write_text("用户已修改副本", encoding="utf-8")
+    batch.discard(shelf)
+    assert target.read_text(encoding="utf-8") == "用户已修改副本"
