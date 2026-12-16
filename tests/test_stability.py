@@ -189,6 +189,35 @@ def test_relocation_moves_both_histories(tmp_path):
     assert new_key in restored["jump_history"] and new_key in restored["forward_history"]
 
 
+def test_relocation_keeps_legacy_identity_while_notes_are_busy(tmp_path, monkeypatch):
+    directory = tmp_path / "new"
+    row = make_book(tmp_path / "old" / "bookshelf" / "uncategorized" / "one.txt")
+    copied = directory / "bookshelf" / "uncategorized" / "one.txt"
+    make_book(copied)
+    original_id = row["id"]
+    store = StateStore(directory)
+    store.state.update(books=[row], last_book=original_id,
+                       term_notes={original_id: [dict(term="别名", note="迁移前记录")]})
+    assert store.save()
+    read_text = Path.read_text
+
+    def busy(path, *args, **kwargs):
+        if path == store.term_notes_path:
+            raise PermissionError("file busy")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(Path, "read_text", busy)
+        relocating = reopen(store)
+        assert relocating.term_notes_read_only and relocating.save()
+    restored = reopen(store)
+    record = restored.state["books"][0]
+    assert Path(record["path"]) == copied
+    assert record["id"] == original_id == restored.state["last_book"]
+    assert restored.state["term_notes"][record["id"]][0]["note"] == "迁移前记录"
+    assert not remap_relocated_shelf_paths(restored.state, directory)
+
+
 def test_epub_long_section_bookmark_roundtrip(library, tmp_path):
     store, open_window = library
     path = tmp_path / "sample.epub"

@@ -226,7 +226,7 @@ def remap_relocated_shelf_paths(state: dict, data_directory: Path) -> bool:
         return False
 
     shelf_root = Path(data_directory) / BOOKSHELF_DIR
-    if shelf_root.is_symlink() or not shelf_root.is_dir():
+    if shelf_root.is_symlink() or shelf_root.is_junction() or not shelf_root.is_dir():
         return False
     try:
         resolved_shelf_root = shelf_root.resolve(strict=True)
@@ -236,7 +236,7 @@ def remap_relocated_shelf_paths(state: dict, data_directory: Path) -> bool:
 
     categories = {}
     for entry in entries:
-        if entry.is_symlink() or not entry.is_dir():
+        if entry.is_symlink() or entry.is_junction() or not entry.is_dir():
             continue
         key = entry.name.casefold()
         if key in categories:
@@ -244,7 +244,6 @@ def remap_relocated_shelf_paths(state: dict, data_directory: Path) -> bool:
         else:
             categories[key] = entry.name
 
-    id_map = {}
     changed = False
     for record in state["books"]:
         if not isinstance(record, dict) or not isinstance(record.get("path"), str):
@@ -283,27 +282,12 @@ def remap_relocated_shelf_paths(state: dict, data_directory: Path) -> bool:
         except (OSError, RuntimeError, ValueError, IndexError):
             continue
 
-        old_id = record.get("id")
-        new_id = old_id if record.get("stable_id") and old_id else book_id_for_path(new_path)
-        if old_resolved == new_path and old_id == new_id:
+        if old_resolved == new_path:
             continue
+        # Treat the old path hash as a permanent ID. Notes may be temporarily
+        # inaccessible, and old backups must still refer to this same book.
         record["path"] = str(new_path)
-        record["id"] = new_id
-        if isinstance(old_id, str) and old_id:
-            id_map[old_id] = new_id
+        record["stable_id"] = True
         changed = True
-
-    for key in ("positions", "bookmarks", "term_notes", "jump_history", "forward_history"):
-        records = state.get(key)
-        if not isinstance(records, dict):
-            continue
-        for old_id, new_id in id_map.items():
-            if old_id == new_id or old_id not in records:
-                continue
-            value = records.pop(old_id)
-            records.setdefault(new_id, value)
-    last_book = state.get("last_book")
-    if isinstance(last_book, str) and last_book in id_map:
-        state["last_book"] = id_map[last_book]
 
     return changed
