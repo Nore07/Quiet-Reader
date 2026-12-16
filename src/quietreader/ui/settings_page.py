@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import qVersion, QEvent, QRect, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QBoxLayout, QColorDialog, QFontComboBox, QFrame, QGridLayout,
+    QApplication, QAbstractButton, QBoxLayout, QColorDialog, QFontComboBox, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedLayout,
     QVBoxLayout, QWidget,
 )
@@ -738,9 +738,29 @@ class SettingsPage(QWidget):
         self.storage_mode_value.setObjectName("settingsRowSub")
         self.storage_mode_value.setWordWrap(True)
         self._add_card_row(c_layout, "运行模式", "", self.storage_mode_value, stacked=True, add_divider_before=True)
+        self.diagnostics_button = self._tr_button("复制诊断摘要", self._copy_diagnostics, "settingsBtn")
+        self._add_card_row(
+            c_layout, "备份与隐私",
+            "书籍路径、书签和词条以明文保存在本机。备份可能保留旧记录。退出后备份整个数据目录，反馈问题时仅分享诊断摘要。",
+            self.diagnostics_button, stacked=True, add_divider_before=True,
+        )
 
         layout.addWidget(card)
         layout.addStretch(1)
+
+    def _copy_diagnostics(self):
+        # An allowlist keeps paths, titles, file hashes, notes and raw errors private.
+        state = self.store.state
+        summary = [
+            f"QuietReader {__version__}", f"Qt {qVersion()}",
+            f"books={len(state['books'])}",
+            f"bookmarks={sum(map(len, state['bookmarks'].values()))}",
+            f"term_notes={sum(map(len, state['term_notes'].values()))}",
+            f"read_only={self.store.read_only}",
+            f"notes_read_only={self.store.term_notes_read_only}",
+        ]
+        QApplication.clipboard().setText("\n".join(summary))
+        self.notice_requested.emit("已复制诊断摘要，不含书名、路径和笔记。")
 
     def _build_about_section(self):
         _, _, title, description = _SECTION_SPECS[5]

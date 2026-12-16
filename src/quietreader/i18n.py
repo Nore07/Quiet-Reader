@@ -2,6 +2,10 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "复制诊断摘要": "Copy diagnostics",
+    "备份与隐私": "Backups and privacy",
+    "书籍路径、书签和词条以明文保存在本机。备份可能保留旧记录。退出后备份整个数据目录，反馈问题时仅分享诊断摘要。": "Book paths, bookmarks and term notes are stored locally in plain text. Backups may retain old records. Back up the entire data folder after quitting. Share only the diagnostics summary when reporting issues.",
+    "已复制诊断摘要，不含书名、路径和笔记。": "Diagnostics copied. Titles, paths and notes are excluded.",
     "书架操作未能恢复，请备份数据目录并检查文件。": "Library recovery failed. Back up the data directory and check the files.",
     "书籍原位置已被占用，无法自动恢复。": "The original location is occupied. Automatic recovery stopped.",
     "书架文件已改变，无法自动恢复。": "Library files changed. Automatic recovery stopped.",

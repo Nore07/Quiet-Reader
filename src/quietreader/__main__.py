@@ -7,6 +7,7 @@ from PySide6.QtCore import QLockFile, QStandardPaths, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from quietreader.library.shelf import SUPPORTED_SUFFIXES
 from quietreader.persistence.data_paths import (
     application_data_directory,
     legacy_migration_needed,
@@ -23,14 +24,42 @@ def _instance_server_name(directory: Path) -> str:
     return "QuietReader-" + hashlib.sha256(identity).hexdigest()[:24]
 
 
-def _wake_running_instance(server_name: str) -> bool:
+_MAX_MESSAGE = 32768
+
+
+def _activation_message(file):
+    if not file:
+        return b"show"
+    path = Path(file).expanduser().absolute()
+    if str(path).startswith(("\\\\", "//")) or path.suffix.lower() not in SUPPORTED_SUFFIXES:
+        return b"show"
+    payload = str(path).encode("utf-8")
+    if len(payload) > _MAX_MESSAGE - 8:
+        return b"show"
+    return b"open" + len(payload).to_bytes(4) + payload
+
+
+def _activation_path(message):
+    if (not message.startswith(b"open") or not 8 < len(message) <= _MAX_MESSAGE
+            or int.from_bytes(message[4:8]) != len(message) - 8):
+        return None
+    try:
+        path = Path(message[8:].decode("utf-8"))
+        if path.is_absolute() and _activation_message(path) == message and path.is_file():
+            return path
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
+def _wake_running_instance(server_name: str, file=None) -> bool:
     socket = QLocalSocket()
     socket.connectToServer(server_name)
     if not socket.waitForConnected(500):
         return False
-    socket.write(b"show")
+    socket.write(_activation_message(file))
     socket.flush()
-    delivered = socket.waitForBytesWritten(500)
+    delivered = not socket.bytesToWrite() or socket.waitForBytesWritten(500)
     socket.disconnectFromServer()
     return delivered
 
@@ -54,7 +83,7 @@ def main():
     lock.setStaleLockTime(0)
     server_name = _instance_server_name(directory)
     if not lock.tryLock(100):
-        if _wake_running_instance(server_name):
+        if _wake_running_instance(server_name, args.file):
             return 0
         QMessageBox.information(None, tr("QuietReader 已在运行"), tr("同一数据目录的阅读器已在运行，请从托盘显示窗口。"))
         return 0
@@ -80,27 +109,51 @@ def main():
     # directory, so it is safe to clear a stale local-server endpoint.
     QLocalServer.removeServer(server_name)
     activation_server = QLocalServer(app)
+    activation_server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     activation_server.listen(server_name)
     window_ref = {"window": None}
-    pending_activation = [False]
+    requested = []
+    dispatch = QTimer(app, singleShot=True, interval=100)
+
+    def open_requested():
+        window = window_ref["window"]
+        if not window or window.closed or not requested:
+            return
+        if not window.loading:
+            window.start_shelf_import([requested.pop(0)], open_after=True)
+        if requested:
+            dispatch.start()
+
+    dispatch.timeout.connect(open_requested)
 
     def accept_activation():
         while activation_server.hasPendingConnections():
             client = activation_server.nextPendingConnection()
-            received = bytearray()
+            client.setReadBufferSize(_MAX_MESSAGE + 1)
+            client.disconnected.connect(client.deleteLater)
+            expiry = QTimer(client, singleShot=True, interval=2500)
+            expiry.timeout.connect(client.abort)
+            expiry.start()
 
-            def receive_command(socket=client, buffer=received):
-                buffer.extend(bytes(socket.readAll()))
+            def receive_command(socket=client, buffer=bytearray()):
+                buffer.extend(bytes(socket.read(_MAX_MESSAGE + 1 - len(buffer))))
                 if len(buffer) < 4:
                     return
-                if buffer == b"show":
+                if buffer.startswith(b"open"):
+                    if len(buffer) < 8:
+                        return
+                    size = 8 + int.from_bytes(buffer[4:8])
+                    if len(buffer) < size <= _MAX_MESSAGE:
+                        return
+                path = _activation_path(buffer)
+                if buffer == b"show" or path:
                     window = window_ref["window"]
-                    if window is None:
-                        pending_activation[0] = True
-                    else:
+                    if window is not None:
                         window.reveal()
+                    if path and len(requested) < 32:
+                        requested.append(path)
+                        dispatch.start()
                 socket.disconnectFromServer()
-                socket.deleteLater()
 
             client.readyRead.connect(receive_command)
             if client.bytesAvailable():
@@ -124,9 +177,9 @@ def main():
     window.show()
     QTimer.singleShot(0, window.reveal)
     QTimer.singleShot(1500, window.check_for_updates_automatically)
-    if pending_activation[0]:
-        QTimer.singleShot(0, window.reveal)
-    QTimer.singleShot(0, lambda: window.add_book_paths([args.file], open_after=True) if args.file else window.restore_last())
+    if args.file:
+        requested.insert(0, args.file)
+    QTimer.singleShot(0, open_requested if requested else window.restore_last)
     code = app.exec()
     lock.unlock()
     return code
