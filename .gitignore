@@ -33,6 +33,7 @@ Thumbs.db
 !/tests/test_runtime.py
 !/tests/test_persistence.py
 !/tests/test_shelf_changes.py
+!/tests/test_stability.py
 /QuietReader_*.md
 /docs/anyreader-verification.md
 /docs/decisions/
