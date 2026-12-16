@@ -2,6 +2,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import sys
+from time import monotonic, sleep
 
 from PySide6.QtCore import QLockFile, QStandardPaths, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -25,6 +26,7 @@ def _instance_server_name(directory: Path) -> str:
 
 
 _MAX_MESSAGE = 32768
+_ACTIVATION_TIMEOUT = 5.0
 
 
 def _activation_message(file):
@@ -53,15 +55,37 @@ def _activation_path(message):
 
 
 def _wake_running_instance(server_name: str, file=None) -> bool:
-    socket = QLocalSocket()
-    socket.connectToServer(server_name)
-    if not socket.waitForConnected(500):
+    message = _activation_message(file)
+    deadline = monotonic() + _ACTIVATION_TIMEOUT
+
+    def remaining_ms():
+        return max(0, int((deadline - monotonic()) * 1000))
+
+    # The owner can hold the lock before it starts listening. Only retry
+    # connections, never a command whose delivery is uncertain.
+    while remaining_ms():
+        socket = QLocalSocket()
+        socket.connectToServer(server_name)
+        if socket.waitForConnected(min(500, remaining_ms())):
+            break
+        socket.abort()
+        sleep(0.05)
+    else:
         return False
-    socket.write(_activation_message(file))
-    socket.flush()
-    delivered = not socket.bytesToWrite() or socket.waitForBytesWritten(500)
-    socket.disconnectFromServer()
-    return delivered
+    try:
+        if socket.write(message) != len(message):
+            return False
+        socket.flush()
+        while socket.bytesToWrite():
+            if not remaining_ms() or not socket.waitForBytesWritten(remaining_ms()):
+                return False
+        if message == b"show":
+            return True  # Older readers also support this one-way command.
+        if not socket.bytesAvailable() and not socket.waitForReadyRead(remaining_ms()):
+            return False
+        return bytes(socket.read(1)) == b"+"
+    finally:
+        socket.disconnectFromServer()
 
 
 def main():
@@ -85,8 +109,10 @@ def main():
     if not lock.tryLock(100):
         if _wake_running_instance(server_name, args.file):
             return 0
-        QMessageBox.information(None, tr("QuietReader 已在运行"), tr("同一数据目录的阅读器已在运行，请从托盘显示窗口。"))
-        return 0
+        message = ("未能确认书籍已转交，请在已打开的阅读器中查看或手动添加。"
+                   if args.file else "同一数据目录的阅读器已在运行，请从托盘显示窗口。")
+        QMessageBox.information(None, tr("QuietReader 已在运行"), tr(message))
+        return 1 if args.file else 0
     if args.data_dir is None:
         legacy_directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         if legacy_migration_needed(legacy_directory, directory):
@@ -148,13 +174,16 @@ def main():
                     if len(buffer) < size <= _MAX_MESSAGE:
                         return
                 path = _activation_path(buffer)
+                window = window_ref["window"]
                 if buffer == b"show" or path:
-                    window = window_ref["window"]
                     if window is not None:
                         window.reveal()
-                    if path and len(requested) < 32:
+                    if (path and window and not window.closed and not window.store.read_only
+                            and len(requested) < 32):
                         requested.append(path)
                         dispatch.start()
+                        socket.write(b"+")
+                        socket.flush()
                 socket.disconnectFromServer()
 
             client.readyRead.connect(receive_command)
