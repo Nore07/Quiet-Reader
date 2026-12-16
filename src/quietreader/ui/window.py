@@ -5340,11 +5340,7 @@ class MainWindow(QMainWindow):
             self.set_status("保存失败，请检查用户数据目录的权限和可用空间。")
             return False
         if saved is False:
-            self.set_status(
-                "词条标注数据超过存储容量上限（{limit} MiB），未能保存。",
-                limit=MAX_TERM_NOTES_BYTES_MIB,
-                notify_in_focus=True,
-            )
+            self.set_status(self.store.save_error or "保存失败，请检查用户数据目录的权限和可用空间。", notify_in_focus=True)
             return False
         return True
 

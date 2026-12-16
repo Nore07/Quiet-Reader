@@ -2,7 +2,8 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
-import shutil
+import tempfile
+from uuid import uuid4
 
 from quietreader.domain.models import Settings
 
@@ -15,7 +16,9 @@ MAX_TERM_TEXT = 60
 MAX_TERM_NOTE = 1000
 MAX_TERM_NOTES_BYTES = 16 * 1024 * 1024
 MAX_TERM_NOTES_BYTES_MIB = MAX_TERM_NOTES_BYTES // (1024 * 1024)
-MAX_BOOK_RECORDS = 500
+MAX_STATE_BYTES = 16 * 1024 * 1024
+MAX_BOOK_RECORDS = 500  # Per drop, never truncate the catalog.
+MAX_SECTION_ID = 65535 + 32  # EPUB archive path plus prefix and chunk index.
 MAX_BOOK_TITLE_OVERRIDE = 200
 MAX_JUMP_HISTORY = 30
 MAX_JUMP_HISTORY_BOOKS = 100
@@ -68,7 +71,7 @@ def normalize_term_note(raw: str) -> str:
 
 def _clean_books(raw):
     clean = []
-    for book in raw[:MAX_BOOK_RECORDS]:
+    for book in raw:
         if not isinstance(book, dict) or not all(
             isinstance(book.get(key), str) for key in ("id", "path", "title")
         ):
@@ -109,7 +112,7 @@ def _clean_bookmarks(raw):
             note = record.get("note", "")
             created = record.get("created", "")
             if (
-                not isinstance(section_id, str) or not section_id or len(section_id) > 200
+                not isinstance(section_id, str) or not section_id or len(section_id) > MAX_SECTION_ID
                 or type(offset) is not int or not 0 <= offset <= 100_000_000
                 or not isinstance(label, str) or not label
                 or not isinstance(note, str) or not isinstance(created, str)
@@ -143,7 +146,7 @@ def _clean_jump_history(raw):
             section_id = record.get("section_id")
             offset = record.get("offset")
             if (
-                not isinstance(section_id, str) or not section_id or len(section_id) > 200
+                not isinstance(section_id, str) or not section_id or len(section_id) > MAX_SECTION_ID
                 or type(offset) is not int or not 0 <= offset <= 100_000_000
             ):
                 continue
@@ -235,11 +238,33 @@ def _merge_term_notes(primary: dict, fallback: dict) -> dict:
     return merged
 
 
+def _encode(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _notes_payload(notes: dict, generation: str) -> dict:
+    return {"version": TERM_NOTES_VERSION, "generation": generation, "term_notes": notes}
+
+
 def _term_notes_payload_size(raw: dict) -> int:
-    payload = {"version": TERM_NOTES_VERSION, "term_notes": _clean_term_notes(raw)}
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
-    newline_extra = max(0, len(os.linesep.encode("ascii")) - 1) * serialized.count("\n")
-    return len(serialized.encode("utf-8")) + newline_extra
+    return len(_encode(_notes_payload(_clean_term_notes(raw), "0" * 32)))
+
+
+def _replace_bytes(path: Path, content: bytes):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except OSError:
+            stream.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def initial_state():
@@ -272,7 +297,42 @@ class StateStore:
         self.term_notes_warning = ""
         self.term_notes_read_only = False
         self.state = initial_state()
+        self.pending = self.path.parent / "term_notes.rollback.json"
+        self.save_error = ""
+        self._saved_notes = {}
+        self._notes_generation = ""
+        self._rewrite_notes = False
+        try:
+            self._recover_pair()
+        except (ValueError, TypeError, RecursionError, OSError):
+            self.warning = "未能恢复上次保存，请备份数据目录并检查文件权限。"
+            self.read_only = True
+            return
         self._load()
+
+    def _recover_pair(self):
+        """The main file commits a generation. Undo a sidecar left ahead by a crash."""
+        if not self.pending.exists():
+            return
+
+        def generation(path, key, limit):
+            if not path.exists():
+                return ""
+            if path.stat().st_size > limit:
+                raise ValueError("oversized recovery file")
+            value = json.loads(path.read_bytes())
+            if not isinstance(value, dict):
+                raise ValueError("invalid recovery file")
+            return value.get(key, "")
+
+        current = generation(self.path, "notes_generation", MAX_STATE_BYTES)
+        notes = generation(self.term_notes_path, "generation", MAX_TERM_NOTES_BYTES)
+        if notes and notes != current:
+            # Validate the rollback file before replacing any user data.
+            generation(self.pending, "generation", MAX_TERM_NOTES_BYTES)
+            os.replace(self.pending, self.term_notes_path)
+        else:
+            self.pending.unlink()
 
     def _load_term_notes(self, legacy_term_notes: dict):
         loaded = False
@@ -300,6 +360,8 @@ class StateStore:
                 self.state["term_notes"] = (
                     _merge_term_notes(sidecar, legacy_term_notes) if legacy_term_notes else sidecar
                 )
+                self._saved_notes = deepcopy(sidecar)
+                self._rewrite_notes = path == self.term_notes_backup
                 if path == self.term_notes_backup:
                     self.term_notes_warning = "上次保存的词条标注数据损坏，已从备份恢复。"
                     if not self.warning:
@@ -324,7 +386,7 @@ class StateStore:
             if not path.exists():
                 continue
             try:
-                if path.stat().st_size > 2 * 1024 * 1024:
+                if path.stat().st_size > MAX_STATE_BYTES:
                     raise ValueError("state too big")
                 value = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(value, dict):
@@ -362,6 +424,7 @@ class StateStore:
                     and moyu_bounds[2] >= 180 and moyu_bounds[3] > 0
                 ):
                     clean["moyu_window"] = moyu_bounds
+                self._notes_generation = value.get("notes_generation", "")
                 self.state = clean
                 if path == self.backup:
                     self.warning = "上次保存数据损坏，已从备份恢复。"
@@ -376,18 +439,11 @@ class StateStore:
         self._load_term_notes(legacy_term_notes)
 
     @staticmethod
-    def _atomic_write_json(path: Path, backup: Path, payload: dict):
+    def _atomic_write_json(path: Path, backup: Path, content: bytes):
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix(".tmp")
-        with temp.open("w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
         if path.exists():
-            backup_temp = backup.with_suffix(".tmp")
-            shutil.copy2(path, backup_temp)
-            os.replace(backup_temp, backup)
-        os.replace(temp, path)
+            _replace_bytes(backup, path.read_bytes())
+        _replace_bytes(path, content)
 
     @staticmethod
     def term_notes_fit_storage_limit(term_notes: dict) -> bool:
@@ -397,21 +453,56 @@ class StateStore:
             return False
 
     def save(self):
+        self.save_error = ""
         if self.read_only:
-            return None
-        data = deepcopy(self.state)
-        term_notes = _clean_term_notes(data.pop("term_notes", {}))
-        data["version"] = VERSION
-        write_term_notes = (
-            not self.term_notes_read_only
-            and (self.term_notes_path.exists() or bool(term_notes))
-        )
-        if write_term_notes and not self.term_notes_fit_storage_limit(term_notes):
+            self.save_error = self.warning
             return False
-        self._atomic_write_json(self.path, self.backup, data)
-        if write_term_notes:
-            self._atomic_write_json(
-                self.term_notes_path,
-                self.term_notes_backup,
-                {"version": TERM_NOTES_VERSION, "term_notes": term_notes},
-            )
+        if self.pending.exists():
+            self._recover_pair()
+        data = dict(self.state, version=VERSION)
+        notes = data.pop("term_notes", {})
+        dirty = not self.term_notes_read_only and (
+            self._rewrite_notes or notes != self._saved_notes
+            or (notes and not self.term_notes_path.exists())
+        )
+        generation = uuid4().hex if dirty else self._notes_generation
+        if generation:
+            data["notes_generation"] = generation
+        if self.term_notes_read_only and notes:
+            # Preserve old inline data until a compatible sidecar can be written.
+            data["term_notes"] = notes
+        state_bytes = _encode(data)
+        if len(state_bytes) > MAX_STATE_BYTES:
+            self.save_error = "书架和阅读记录超过存储容量，未保存。请备份数据目录。"
+            return False
+        if not dirty:
+            self._atomic_write_json(self.path, self.backup, state_bytes)
+            return True
+
+        cleaned = _clean_term_notes(notes)
+        notes_bytes = _encode(_notes_payload(cleaned, generation))
+        if len(notes_bytes) > MAX_TERM_NOTES_BYTES:
+            self.save_error = "词条标注超过存储容量，未保存。"
+            return False
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the last usable sidecar until BOTH replacements have succeeded.
+        previous = self.term_notes_path if self.term_notes_path.exists() else self.term_notes_backup
+        before = previous.read_bytes() if previous.exists() else _encode(_notes_payload({}, ""))
+        _replace_bytes(self.pending, before)
+        try:
+            self._atomic_write_json(self.term_notes_path, self.term_notes_backup, notes_bytes)
+            self._atomic_write_json(self.path, self.backup, state_bytes)
+        except OSError:
+            self._recover_pair()
+            raise
+        self._saved_notes = deepcopy(notes)
+        self._notes_generation = generation
+        self._rewrite_notes = False
+        try:
+            self.pending.unlink()
+            if not self.term_notes_backup.exists():
+                _replace_bytes(self.term_notes_backup, notes_bytes)
+        except OSError:
+            # Already committed. Recovery can discard a leftover marker next time.
+            pass
+        return True

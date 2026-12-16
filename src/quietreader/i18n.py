@@ -2,6 +2,9 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "未能恢复上次保存，请备份数据目录并检查文件权限。": "Recovery failed. Back up your data directory and check permissions.",
+    "书架和阅读记录超过存储容量，未保存。请备份数据目录。": "Library storage limit reached. Changes were not saved. Back up your data directory.",
+    "词条标注超过存储容量，未保存。": "Term note storage limit reached. Changes were not saved.",
     "PDF 组件不可用，请重新安装阅读器或补装匹配的 PySide6-Pdf。": "PDF support is unavailable. Reinstall QuietReader or install the matching PySide6-Pdf package.",
     "重命名分类": "Rename category",
     "筛选目录…": "Filter contents…",
