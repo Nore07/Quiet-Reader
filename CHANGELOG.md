@@ -1,5 +1,38 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.0.1] — 2026-12-16
+
+### 简体中文
+
+QuietReader 1.0.1 是 Windows x64 稳定性维护版，重点修复书架变更、数据保存和同时启动时的问题。
+
+- 新增书籍使用独立 ID 和内容摘要，**同名异书不再共用书签和词条**。移动书籍、重命名或删除分类时，保存失败会尝试回滚，启动时会检查未完成的操作。
+- **书架可保留超过 500 本书**。主状态和词条文件分别在写入前检查 16 MiB 上限。进度保存会跳过未变化的词条，清空从备份恢复的词条后也能正确保存。
+- 调整字号或窗口大小后，**当前阅读位置保持可见**。修复了专注模式 0% 背景接近不透明、EPUB 长章节标识导致书签丢失，以及复制数据目录后前进和后退历史失效的问题。
+- **批量导入可在后台运行并随时取消**。复制前检查文件大小和磁盘空间。第二次启动会把本地书籍转交给已有窗口，并等待确认。补齐源码版的 PDF 依赖，缺少 PDF 组件时仍可阅读 TXT 和 EPUB。
+- 「配置 → 数据与存储」增加备份说明和**「复制诊断摘要」**，摘要不包含路径、书名、书签内容或词条正文。
+
+升级前请完全退出阅读器并备份整个 `data` 或自定义数据目录。安装版可从 1.0.0 原地升级。便携版请解压到新文件夹，再复制原数据目录。旧版已从列表中移除的书籍副本需手动重新添加。请勿用旧版覆盖已由新版写入的数据。两个软件包均未签名。
+
+### English
+
+QuietReader 1.0.1 is a Windows x64 maintenance release focused on reliable library updates, saves and startup.
+
+- New imports receive a persistent ID and a content hash. Different books with the same filename keep separate annotations. Failed library changes can roll back, and startup checks for interrupted operations.
+- The state and term-note files each have a 16 MiB limit checked before writing. The catalog keeps books beyond the first 500. Saving progress skips unchanged notes, and clearing notes restored from a backup now persists.
+- Fixed position drift after reflow, near-opaque backgrounds at 0% opacity in Focus mode, lost bookmarks for long EPUB section IDs, and broken Back and Forward history after copying a library.
+- Batch imports run in the background and can be cancelled. Copies check file size and available space. A second launch waits for the running reader to acknowledge local book requests. Source installs include PDF support. TXT and EPUB remain available if the PDF component is missing.
+- Configuration → Data & storage now explains backups. Copy diagnostics omits paths, book titles, bookmark contents and term notes.
+
+Quit the reader and back up the entire `data` folder or custom data directory before upgrading. Setup supports in-place upgrades from 1.0.0. For the portable package, extract to a new directory and copy the old data folder. Re-add any copies that disappeared from the old catalog. Avoid writing to upgraded data with older versions. Both packages are unsigned.
+
+#### Windows x64 软件包与校验 / Packages and checksums
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.0.1-Windows-x64.zip` | `dfa93ffd6551d2f21a91883dc1b745782a84a2f9b400685265803a68c2cc13fe` |
+| `QuietReader-Setup-1.0.1-x64.exe` | `bb0c89f2eb9641e5bc65040ca4f5600e9ccc9bf84739212cc1ae97814728dcf3` |
+
 ## [1.0.0] — 2026-12-02
 
 ### 简体中文

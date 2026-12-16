@@ -137,7 +137,7 @@ Run `QuietReader-Setup-<version>-x64.exe` and follow the wizard. Setup defaults 
 - **Change the installation directory.** Back up the entire `data` folder from the old directory, uninstall the old version through Windows **Installed apps**, then install to the new directory. Clear **Launch QuietReader** on the final page, copy the backed-up `data` folder beside the new `QuietReader.exe`, and then open the reader. If you use `--data-dir`, keep that custom directory as well.
 - **Switch from the portable build.** If QuietReader is not already installed, select the folder containing the portable `QuietReader.exe` in the wizard to keep using that folder's `data`.
 
-**Run from source:** Download or clone this repository. Python 3.12 or newer is required. From the repository root in PowerShell:
+**Run from source** with Python 3.12 or newer. The dependencies include PySide6 Essentials and PySide6-Pdf from the 6.12 series. Run these commands in PowerShell from the repository root.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -153,13 +153,17 @@ To open a local book directly:
 
 ## Formats and local data
 
-QuietReader supports common TXT, unencrypted reflowable EPUB, and PDF files up to 64 MiB and 4,096 pages. Password-protected PDFs and files the bundled Qt PDF engine cannot read are unsupported. Each PDF page is extracted as text or rendered as an image; scanned pages are not OCR-processed.
+QuietReader supports TXT, unencrypted reflowable EPUB and PDF up to 64 MiB per file. PDFs may have up to 4,096 pages. Password-protected PDFs and files the bundled Qt PDF engine cannot read are unsupported. Each PDF page is extracted as text or rendered as an image. Scanned pages are not OCR-processed.
 
 Preferences and books are stored in a `data` folder under the reader root. For source runs, this is `data\` under the repository root. For a release, it is `data\` beside `QuietReader.exe`. Configuration, reading positions, and bookmarks are in `data\state.json`; imported book copies are under `data\bookshelf\uncategorized\` or `data\bookshelf\<category>\`. The on-disk names `bookshelf` and `uncategorized` are English; the interface still translates the labels according to the selected language.
 
+Term notes and aliases are stored separately in `data\term_notes.json`. Book paths, bookmarks and notes are stored in plain text. Backups and damaged copies may retain previous records. Exit the app and back up the entire data folder before upgrading. Under Configuration → Data & storage, Copy diagnostics includes just versions, counts and read-only status.
+
+As of 1.0.1 the catalog is no longer limited to 500 books. Re-add unlisted copies from the bookshelf folder. Batch imports can be cancelled. Moving a book or renaming a category keeps its reading data together. If a known copy has changed, restore the original or import the new book from another folder to avoid mixing notes.
+
 The source version and release use their own root-level `data` folders and do not synchronize by default. To share data between them, pass the same `--data-dir <directory>` to both. On first use of the default path, if the target `data` folder is empty, data from the previous `%LOCALAPPDATA%\QuietReader\QuietReader\` location is copied there; the old directory is retained. Keep the release's `data` folder when updating. If you extract a release to a new directory, copy the old `data` folder alongside the new `QuietReader.exe`.
 
-When a copied `data` folder is used from a new application directory, startup checks whether saved bookshelf records still point to the previous location. If the matching book files exist under the new `data\bookshelf`, QuietReader updates their paths and IDs while retaining reading progress, bookmarks, and recent-reading state. Back up `data` before relocating it. Records are left unchanged when a matching file cannot be found; the old data is not deleted.
+When a copied `data` folder is used from a new application directory, startup checks whether saved bookshelf records still point to the previous location. If the matching book files exist under the new `data\bookshelf`, QuietReader updates paths and keeps existing IDs while retaining reading progress, bookmarks, term notes, navigation history and recent books. Back up `data` before relocating it. Records are left unchanged when a matching file cannot be found. The old data is preserved.
 
 ## Contributing
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quietreader"
-version = "1.0.0"
+version = "1.0.1"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -42,3 +42,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 quietreader = ["assets/*.png", "assets/*.svg"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
