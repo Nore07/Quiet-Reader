@@ -29,7 +29,8 @@ Thumbs.db
 # Local development material (kept in this checkout, not part of the public app)
 /.agents/
 /AGENTS.md
-/tests/
+/tests/*
+!/tests/test_runtime.py
 /QuietReader_*.md
 /docs/anyreader-verification.md
 /docs/decisions/

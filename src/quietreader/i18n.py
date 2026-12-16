@@ -2,6 +2,7 @@
 from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
 
 EN = {
+    "PDF 组件不可用，请重新安装阅读器或补装匹配的 PySide6-Pdf。": "PDF support is unavailable. Reinstall QuietReader or install the matching PySide6-Pdf package.",
     "重命名分类": "Rename category",
     "筛选目录…": "Filter contents…",
     "筛选目录": "Filter contents",

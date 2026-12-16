@@ -1,5 +1,7 @@
 """Bounded local imports. No extraction, script execution or network access."""
 
+from __future__ import annotations
+
 import math
 import posixpath
 import re
@@ -15,7 +17,10 @@ from charset_normalizer import from_bytes
 from defusedxml import ElementTree as ET
 from PySide6.QtCore import QBuffer, QEventLoop, QIODevice, QSize, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtPdf import QPdfDocument
+try:
+    from PySide6.QtPdf import QPdfDocument
+except ImportError:
+    QPdfDocument = None
 
 from quietreader.domain.models import Book, EPUBFormatRange, EPUBLink, NavigationEntry, Section
 
@@ -1184,6 +1189,8 @@ def _render_pdf_page(document: QPdfDocument, page_index: int) -> bytes:
 
 
 def _load_pdf(path: Path) -> tuple[str, str, list[Section], list[NavigationEntry], dict[str, str]]:
+    if QPdfDocument is None:
+        raise ImportError("PDF 组件不可用，请重新安装阅读器或补装匹配的 PySide6-Pdf。")
     document = QPdfDocument()
     try:
         error = document.load(str(path))
