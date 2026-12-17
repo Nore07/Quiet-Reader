@@ -21,11 +21,15 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
     when (panel) {
         Panel.Contents -> if (loaded != null) {
             PanelTitle("目录", model)
-            val active = model.position.chapter
+            val entries = loaded.doc.contents
+            val pos = model.position
+            val active = entries.indexOfLast {
+                it.position.chapter < pos.chapter || (it.position.chapter == pos.chapter && it.position.offset <= pos.offset)
+            }.coerceAtLeast(0)
             LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.76f), state = rememberLazyListState(active)) {
-                itemsIndexed(loaded.doc.chapters) { index, c ->
-                    ChoiceRow(c.title, active == index) {
-                        model.jump(Position(index))
+                itemsIndexed(entries) { index, c ->
+                    ChoiceRow(c.title, active == index, c.depth) {
+                        model.jump(c.position)
                         model.dismiss()
                         model.menu = false
                     }
@@ -71,10 +75,11 @@ fun PanelTitle(title: String, model: ReaderModel) {
 }
 
 @Composable
-fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+fun ChoiceRow(label: String, selected: Boolean, depth: Int = 0, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().background(if (selected) colors.primaryContainer else colors.surface)
-        .clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 22.dp, vertical = 10.dp),
+        .clickable(onClick = onClick).heightIn(min = 52.dp)
+        .padding(start = (22 + depth * 14).dp, end = 22.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = if (selected) colors.onPrimaryContainer else colors.onSurface)

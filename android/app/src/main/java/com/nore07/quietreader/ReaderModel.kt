@@ -12,6 +12,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -84,6 +85,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
                 pendingText = null
                 save()
                 if (loaded.duplicate) notify("这本书已在书架，已恢复阅读位置")
+                else if (loaded.doc.mixedLayout) notify("书中部分页面按图文顺序显示，版式可能与原书不同")
             } catch (decode: TextDecodingError) {
                 if (uri != null) {
                     pendingText = uri
@@ -108,9 +110,10 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     }
 
     fun open(id: String) = loadJob { library.load(id) }
-    fun sample() = loadJob {
-        library.importBook("渡口来信.txt", app.resources.openRawResource(R.raw.sample)).copy(duplicate = false)
+    fun importStream(name: String, source: () -> InputStream) = loadJob {
+        library.importBook(name, source()).copy(duplicate = false)
     }
+    fun sample() = importStream("渡口来信.txt") { app.resources.openRawResource(R.raw.sample) }
 
     fun encoding(name: String) {
         val pending = pendingText

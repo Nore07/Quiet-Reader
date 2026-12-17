@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-data class Loaded(val book: Book, val doc: Document, val duplicate: Boolean = false)
+data class Loaded(val book: Book, val doc: Document, val source: File, val duplicate: Boolean = false)
 
 /** Blocking library operations run on the model's serial I/O dispatcher. */
 class Library(private val directory: File, val db: ReaderDatabase) {
@@ -49,7 +49,8 @@ class Library(private val directory: File, val db: ReaderDatabase) {
             val doc = parse(tmp, format, prior?.encoding ?: encoding)
             val title = doc.title.ifBlank { label.substringBeforeLast('.').trim().ifBlank { "未命名书籍" } }
             val record = prior?.copy(removed = false) ?: Book(
-                id, title.take(200), format, doc.author, doc.encoding, chapterTitle = doc.chapters.first().title
+                id, title.take(200), format, doc.author, doc.encoding, chapterTitle = doc.chapters.first().title,
+                resource = doc.chapters.first().resource, cover = doc.cover
             )
             val target = file(id)
             val replacing = target.isFile
@@ -60,7 +61,7 @@ class Library(private val directory: File, val db: ReaderDatabase) {
                 if (!replacing) target.delete()
                 throw failure
             }
-            Loaded(record, doc, prior != null && !prior.removed)
+            Loaded(record, doc, target, prior != null && !prior.removed)
         } finally {
             tmp.delete()
         }
@@ -70,13 +71,14 @@ class Library(private val directory: File, val db: ReaderDatabase) {
         require(source.isFile) { "找不到本地副本，请重新导入原书" }
         return when (format) {
             "TXT" -> TextBook.decode(source.readBytes(), encoding)
-            else -> throw IllegalArgumentException("请选择 TXT 文件")
+            "EPUB" -> EpubBook.read(source)
+            else -> throw IllegalArgumentException("请选择 TXT 或 EPUB 文件")
         }
     }
 
     fun load(id: String): Loaded {
         val book = requireNotNull(db.books().find(id)) { "找不到这本书" }
-        return Loaded(book, parse(file(id), book.format, book.encoding))
+        return Loaded(book, parse(file(id), book.format, book.encoding), file(id))
     }
 
     fun changeEncoding(id: String, encoding: String): Loaded {
@@ -88,16 +90,13 @@ class Library(private val directory: File, val db: ReaderDatabase) {
             chapterTitle = doc.chapters.first().title, progress = 0f, quote = ""
         )
         db.books().put(updated)
-        return Loaded(updated, doc)
+        return Loaded(updated, doc, file(id))
     }
 
     fun save(id: String, doc: Document, position: Position, lastPage: Boolean = false) {
         val p = doc.clamp(position)
         val chapter = doc.chapters[p.chapter]
-        val end = minOf(p.offset + 48, chapter.text.length).let {
-            if (it < chapter.text.length && chapter.text[it].isLowSurrogate()) it - 1 else it
-        }
-        db.books().savePosition(id, p.chapter, p.offset, chapter.text.substring(p.offset, end),
+        db.books().savePosition(id, p.chapter, p.offset, doc.quoteAt(p), chapter.resource,
             chapter.title, doc.totalProgress(p, lastPage), System.currentTimeMillis())
     }
 }

@@ -15,8 +15,8 @@ android {
         applicationId = "com.nore07.quietreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -40,7 +40,7 @@ android {
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {
-            it.maxHeapSize = "2g"
+            it.maxHeapSize = "1024m"
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
         }
@@ -75,6 +75,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.7.2")
     ksp("androidx.room:room-compiler:2.7.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jsoup:jsoup:1.24.1")
 
     testImplementation("junit:junit:4.13.2")
     add("testQaImplementation", "org.robolectric:robolectric:4.15.1")

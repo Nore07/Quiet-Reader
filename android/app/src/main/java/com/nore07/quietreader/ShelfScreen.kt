@@ -20,6 +20,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -91,7 +97,7 @@ private fun EmptyShelf(model: ReaderModel, add: () -> Unit) {
             Spacer(Modifier.height(36.dp))
             Text("书架还是空的", fontSize = 23.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
-            Text("导入手机里的 TXT，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
+            Text("导入 TXT 或 EPUB，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
             Spacer(Modifier.height(32.dp))
             Button(onClick = add, enabled = !model.working, modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
                 Icon(Icons.Default.Add, null, Modifier.size(20.dp))
@@ -141,7 +147,17 @@ private val coverPairs = listOf(
 @Composable
 fun Cover(book: Book, modifier: Modifier) {
     val (light, deep) = coverPairs[book.id.take(2).toInt(16) % coverPairs.size]
+    val dir = LocalContext.current.filesDir
+    val cover by produceState<android.graphics.Bitmap?>(null, book.id, book.cover) {
+        if (book.cover.isNotEmpty()) {
+            value = withContext(Dispatchers.IO) { EpubImages.decode(File(dir, "books/" + book.id), book.cover, 320, 460) }
+        }
+    }
     Box(modifier.clip(RoundedCornerShape(4.dp, 9.dp, 9.dp, 4.dp))) {
+        if (cover != null) {
+            Image(cover!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            return@Box
+        }
         RiverScene(Modifier.fillMaxSize(), light, deep)
         Box(Modifier.fillMaxHeight().width(9.dp).background(Brush.horizontalGradient(
             listOf(Color.Black.copy(.22f), Color.White.copy(.13f), Color.Transparent))))

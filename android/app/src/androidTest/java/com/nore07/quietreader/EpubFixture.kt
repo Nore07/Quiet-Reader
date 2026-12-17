@@ -13,10 +13,13 @@ object EpubFixture {
         version: Int,
         extra: Map<String, ByteArray> = emptyMap(),
         metadata: String = "",
-        body: String? = null
+        body: String? = null,
+        picture: ByteArray? = null,
+        mixed: Boolean = false
     ): ByteArray {
         val buffer = ByteArrayOutputStream()
         val title = if (version == 2) "潮声入夜" else "云间邮局"
+        val layout = if (mixed) """properties="rendition:layout-pre-paginated"""" else ""
         val text = body ?: buildString {
             append("""<h1 id="start">第一章 夜航</h1><p id="first">$sentence</p>""")
             repeat(26) { append("<p>第" + (it + 1) + "段。小舟把信放在木桌上，风吹过海岸，远处的渡轮正靠岸。阿舟说，等天亮再出发吧。</p>") }
@@ -56,7 +59,7 @@ object EpubFixture {
                 <item id="c" href="text/main.xhtml" media-type="application/xhtml+xml"/>
                 <item id="n" href="text/note.xhtml" media-type="application/xhtml+xml"/>
                 <item id="lamp" href="images/light.png" $imageAttr media-type="image/png"/></manifest>
-                <spine $toc><itemref idref="c"/><itemref idref="n"/></spine></package>""")
+                <spine $toc><itemref idref="c" $layout/><itemref idref="n"/></spine></package>""")
             if (version == 2) put("OPS/toc.ncx", """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
                 <head/><docTitle><text>$title</text></docTitle><navMap>
                 <navPoint id="a" playOrder="1"><navLabel><text>第一章 夜航</text></navLabel><content src="text/main.xhtml#start"/>
@@ -68,7 +71,7 @@ object EpubFixture {
                 <li><a href="text/note.xhtml">尾注</a></li></ol></nav>"""))
             put("OPS/text/main.xhtml", xhtml("第一章 夜航", text))
             put("OPS/text/note.xhtml", xhtml("尾注", """<h1>尾注</h1><p id="n1">注一，渡口的旧名。<a href="main.xhtml#second">回到原文</a></p>"""))
-            entry("OPS/images/light.png", Base64.getDecoder().decode(
+            entry("OPS/images/light.png", picture ?: Base64.getDecoder().decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
             extra.forEach { (key, data) -> entry(key, data) }
         }

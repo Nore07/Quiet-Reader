@@ -44,7 +44,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val layout = key(chapter, start, metrics) {
         produceState<PageLayout?>(null, chapter, start, metrics) {
             if (metrics.area.width > 0 && metrics.area.height > 0) {
-                value = withContext(Dispatchers.Default) { paginate(chapter, start, end, metrics) }
+                value = withContext(Dispatchers.Default) { paginate(chapter, start, end, metrics, loaded.source) }
             }
         }.value
     }
@@ -83,7 +83,12 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
             }
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }.testTag("readerPage")) {
                 if (layout != null) {
-                    val contents = remember(layout, page) { layout.contents(page) }
+                    val raw = remember(layout, page) { layout.contents(page) }
+                    val contents = if (raw.hasImages()) key(raw) {
+                        produceState(raw) {
+                            value = withContext(Dispatchers.IO) { raw.materializeImages() }
+                        }.value
+                    } else raw
                     val ink = color.onBackground.toArgb()
                     AndroidView(
                         factory = { PageText(it) },
@@ -97,9 +102,15 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                         update = { view ->
                             view.display(contents, metrics, ink)
                             view.turn = ::turn
-                            view.tap = { x, _ ->
+                            view.tap = { x, y ->
+                                val hit = view.hitOffset(x, y)?.plus(pageStart)
+                                val link = hit?.let { offset -> chapter.links.firstOrNull { offset in it.start until it.end } }
                                 when {
                                     model.menu -> model.menu = false
+                                    link != null -> {
+                                        val target = doc.follow(link.target)
+                                        if (target != null) model.jump(target) else model.notify("未找到书内链接目标")
+                                    }
                                     x < area.width * .3f -> turn(-1)
                                     x > area.width * .70f -> turn(1)
                                     else -> model.menu = true

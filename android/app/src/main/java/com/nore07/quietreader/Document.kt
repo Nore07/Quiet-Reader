@@ -2,16 +2,68 @@ package com.nore07.quietreader
 
 /** Text positions are UTF-16 indices into normalized chapter text, never a layout page number. */
 data class Position(val chapter: Int = 0, val offset: Int = 0)
-data class Chapter(val title: String, val text: String)
+data class Destination(val resource: String, val fragment: String = "")
+data class BookLink(val start: Int, val end: Int, val target: Destination)
+data class Illustration(val offset: Int, val path: String, val description: String)
+data class Heading(val start: Int, val end: Int, val level: Int)
+data class ContentsEntry(val title: String, val depth: Int, val position: Position)
+data class Chapter(
+    val title: String,
+    val text: String,
+    val resource: String = "",
+    val anchors: Map<String, Int> = emptyMap(),
+    val links: List<BookLink> = emptyList(),
+    val images: List<Illustration> = emptyList(),
+    val headings: List<Heading> = emptyList()
+)
 
 data class Document(
     val chapters: List<Chapter>,
     val title: String = "",
     val author: String = "",
-    val encoding: String = ""
+    val encoding: String = "",
+    val cover: String = "",
+    val toc: List<ContentsEntry> = emptyList(),
+    val mixedLayout: Boolean = false
 ) {
     init { require(chapters.isNotEmpty()) { "书中没有可阅读的章节" } }
+    val contents by lazy {
+        toc.ifEmpty { chapters.mapIndexed { index, chapter -> ContentsEntry(chapter.title, 0, Position(index)) } }
+    }
     private val starts = chapters.runningFold(0) { sum, chapter -> sum + chapter.text.length }
+    private val byResource by lazy {
+        chapters.indices.filter { chapters[it].resource.isNotBlank() }.associateBy { chapters[it].resource }
+    }
+
+    fun follow(target: Destination): Position? {
+        val chapter = byResource[target.resource] ?: return null
+        val offset = if (target.fragment.isBlank()) 0 else chapters[chapter].anchors[target.fragment] ?: return null
+        return clamp(Position(chapter, offset))
+    }
+
+    fun locate(chapter: Int, offset: Int, resource: String, quote: String): Position {
+        val fallback = clamp(Position(byResource[resource] ?: chapter, offset))
+        return clamp(fallback.copy(offset = relocate(chapters[fallback.chapter].text, fallback.offset, quote)))
+    }
+
+    fun quoteAt(position: Position, length: Int = 48): String {
+        val p = clamp(position)
+        val text = chapters[p.chapter].text
+        val end = minOf(p.offset + length, text.length).let {
+            if (it < text.length && text[it].isLowSurrogate()) it - 1 else it
+        }
+        return text.substring(p.offset, end)
+    }
+
+    fun progressInChapter(position: Position): Float {
+        val p = clamp(position)
+        return p.offset.toFloat() / chapters[p.chapter].text.lastIndex.coerceAtLeast(1)
+    }
+
+    fun withinChapter(chapter: Int, fraction: Float): Position {
+        val n = chapters[chapter].text.lastIndex
+        return clamp(Position(chapter, (n * fraction.coerceIn(0f, 1f)).toInt()))
+    }
 
     fun clamp(position: Position): Position {
         val index = position.chapter.coerceIn(chapters.indices)

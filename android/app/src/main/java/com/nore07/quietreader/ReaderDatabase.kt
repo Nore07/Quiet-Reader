@@ -1,6 +1,8 @@
 package com.nore07.quietreader
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -26,12 +28,11 @@ data class Book(
     val quote: String = "",
     val chapterTitle: String = "",
     val progress: Float = 0f,
-    val removed: Boolean = false
+    val removed: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val resource: String = "",
+    @ColumnInfo(defaultValue = "''") val cover: String = ""
 ) {
-    fun positionIn(doc: Document): Position {
-        val fallback = doc.clamp(Position(chapter, offset))
-        return doc.clamp(fallback.copy(offset = relocate(doc.chapters[fallback.chapter].text, fallback.offset, quote)))
-    }
+    fun positionIn(doc: Document) = doc.locate(chapter, offset, resource, quote)
 }
 
 @Dao
@@ -47,11 +48,12 @@ interface BookDao {
 
     @Upsert fun put(book: Book)
 
-    @Query("UPDATE books SET chapter=:chapter, [offset]=:offset, quote=:quote, chapterTitle=:title, progress=:progress, opened=:time WHERE id=:id")
-    fun savePosition(id: String, chapter: Int, offset: Int, quote: String, title: String, progress: Float, time: Long)
+    @Query("UPDATE books SET chapter=:chapter, [offset]=:offset, quote=:quote, resource=:resource, chapterTitle=:title, progress=:progress, opened=:time WHERE id=:id")
+    fun savePosition(id: String, chapter: Int, offset: Int, quote: String, resource: String, title: String, progress: Float, time: Long)
 }
 
-@Database(entities = [Book::class], version = 1, exportSchema = true)
+@Database(entities = [Book::class], version = 2, exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class ReaderDatabase : RoomDatabase() {
     abstract fun books(): BookDao
 

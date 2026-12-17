@@ -11,10 +11,12 @@ import android.text.TextPaint
 import android.text.style.LineHeightSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.TextView
 import androidx.compose.ui.unit.IntSize
+import java.io.File
 import kotlin.math.abs
 
 data class PageMetrics(
@@ -46,12 +48,23 @@ class PageLayout(val start: Int, val text: CharSequence, val edges: IntArray) {
 
 // Layout's API 23 constant is the same as the API 29 LineBreaker constant in the newer SDK annotations.
 @android.annotation.SuppressLint("WrongConstant")
-fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics): PageLayout {
+fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, source: File? = null): PageLayout {
     val styled = SpannableString(chapter.text.substring(start, end))
-    if (start == 0 && styled.startsWith(chapter.title) && chapter.title.length < 80) {
+    fun mark(span: Any, a: Int, b: Int) {
+        val lo = maxOf(a, start) - start
+        val hi = minOf(b, end) - start
+        if (lo < hi) styled.setSpan(span, lo, hi, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+    if (chapter.headings.isEmpty() && start == 0 && styled.startsWith(chapter.title) && chapter.title.length < 80) {
         styled.setSpan(RelativeSizeSpan(1.25f), 0, chapter.title.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         styled.setSpan(StyleSpan(Typeface.BOLD), 0, chapter.title.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
+    chapter.headings.forEach {
+        mark(RelativeSizeSpan(if (it.level == 1) 1.25f else 1.1f), it.start, it.end)
+        mark(StyleSpan(Typeface.BOLD), it.start, it.end)
+    }
+    chapter.links.forEach { mark(UnderlineSpan(), it.start, it.end) }
+    if (source != null && chapter.images.isNotEmpty()) styled.prepareImages(source, chapter.images, start, metrics)
     styled.setSpan(ParagraphSpace(metrics.gapPx), 0, styled.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = metrics.sizePx
@@ -130,6 +143,21 @@ class PageText(context: Context) : TextView(context) {
     }
 
     private var touch: Pair<Float, Float>? = null
+
+    /** Ignore the blank remainder of short lines instead of triggering the last word. */
+    fun hitOffset(x: Float, y: Float): Int? {
+        val lines = layout ?: return null
+        val localX = x - totalPaddingLeft + scrollX
+        val localY = y.toInt() - totalPaddingTop + scrollY
+        if (localY !in 0 until lines.height) return null
+        val line = lines.getLineForVertical(localY)
+        if (localX < lines.getLineLeft(line) || localX >= lines.getLineRight(line)) return null
+        var offset = lines.getOffsetForHorizontal(line, localX)
+        if (offset > lines.getLineStart(line) && lines.getPrimaryHorizontal(offset) > localX) offset--
+        if (offset >= text.length) return null
+        if (offset > 0 && text[offset].isLowSurrogate()) offset--
+        return offset
+    }
 
     override fun performClick(): Boolean {
         super.performClick()
