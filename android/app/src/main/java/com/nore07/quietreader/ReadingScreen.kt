@@ -3,6 +3,9 @@ package com.nore07.quietreader
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.UnderlineSpan
+import androidx.activity.compose.BackHandler
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,6 +66,11 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val pageStart = (layout?.edges?.get(page) ?: 0) + start
     val pageEnd = (layout?.edges?.get(page + 1) ?: 0) + start
     val endsChapter = layout != null && pageEnd == chapter.text.length
+    val index = remember(model.terms) { TermIndex(model.terms) }
+    val marks = remember(index, chapter, pageStart, pageEnd) { index.matches(chapter.text, pageStart, pageEnd) }
+    val pageRef = remember { arrayOfNulls<PageText>(1) }
+    var selection by remember(layout, page) { mutableStateOf<SelectedWords?>(null) }
+    BackHandler(selection != null && model.panel == null) { pageRef[0]?.clearSelectionState() }
     val last = endsChapter && pos.chapter == doc.chapters.lastIndex
     LaunchedEffect(layout, last) { if (layout != null) model.reachedEnd(last) }
 
@@ -102,11 +110,21 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                         }.value
                     } else raw
                     val match = model.search.hit?.takeIf { it.position.chapter == pos.chapter }
-                    val contents = remember(displayed, match, pageStart) {
-                        if (match == null) displayed else SpannableString(displayed).apply {
-                            val a = maxOf(0, match.position.offset - pageStart)
-                            val b = minOf(length, match.position.offset + match.length - pageStart)
-                            if (b > a) setSpan(BackgroundColorSpan(0x97d8a12c.toInt()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val contents = remember(displayed, match, marks, color.primary, pageStart) {
+                        if (match == null && marks.isEmpty()) displayed else SpannableString(displayed).apply {
+                            marks.forEach { mark ->
+                                val a = maxOf(0, mark.start - pageStart)
+                                val b = minOf(length, mark.end - pageStart)
+                                if (b > a) {
+                                    setSpan(UnderlineSpan(), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                    setSpan(ForegroundColorSpan(color.primary.toArgb()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                }
+                            }
+                            if (match != null) {
+                                val a = maxOf(0, match.position.offset - pageStart)
+                                val b = minOf(length, match.position.offset + match.length - pageStart)
+                                if (b > a) setSpan(BackgroundColorSpan(0x97d8a12c.toInt()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
                         }
                     }
                     val ink = color.onBackground.toArgb()
@@ -120,13 +138,20 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                             )
                         },
                         update = { view ->
+                            pageRef[0] = view
+                            view.selectionChanged = { selection = it }
+                            view.selectionAction = { words, action ->
+                                model.selection(words.text, Position(pos.chapter, pageStart + words.from), action)
+                            }
                             view.display(contents, metrics, ink)
                             view.turn = ::turn
                             view.tap = { x, y ->
                                 val hit = view.hitOffset(x, y)?.plus(pageStart)
                                 val link = hit?.let { offset -> chapter.links.firstOrNull { offset in it.start until it.end } }
+                                val term = hit?.let { offset -> marks.firstOrNull { offset in it.start until it.end }?.term }
                                 when {
                                     model.menu -> model.menu = false
+                                    term != null -> model.showTerm(term)
                                     link != null -> {
                                         val target = doc.follow(link.target)
                                         if (target != null) model.navigate(target) else model.notify("未找到书内链接目标")
@@ -147,7 +172,9 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                 Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color.onSurfaceVariant)
             }
         }
-        if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
+        if (selection != null) {
+            SelectionActions(Modifier.align(Alignment.BottomCenter)) { pageRef[0]?.useSelection(it) }
+        } else if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
         if (model.menu) {
             ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
             ReaderBottom(model, loaded, Modifier.align(Alignment.BottomCenter))
@@ -203,6 +230,7 @@ fun ReaderBottom(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
                 MenuAction("目录", { Icon(Icons.AutoMirrored.Filled.List, null) }) { model.panel = Panel.Contents }
                 MenuAction("书签", { Icon(Icons.Default.Star, null) }) { model.panel = Panel.Bookmarks }
                 MenuAction("搜索", { Icon(Icons.Default.Search, null) }) { model.panel = Panel.Search }
+                MenuAction("词条", { Text("词", fontSize = 18.sp) }) { model.panel = Panel.Terms }
                 MenuAction("排版", { Text("Aa", fontSize = 19.sp, lineHeight = 23.sp) }) { model.panel = Panel.Typeset }
                 MenuAction("收起", { Icon(Icons.Default.KeyboardArrowDown, null) }) { model.menu = false }
             }

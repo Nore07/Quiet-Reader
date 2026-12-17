@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     val model: ReaderModel by viewModels()
@@ -53,12 +54,18 @@ private fun QuietReader(model: ReaderModel) {
     }
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(model) {
-        model.notices.collect { notice ->
-            val result = notices.showSnackbar(notice.message, notice.action, duration = SnackbarDuration.Short)
+        model.notices.collectLatest { notice ->
+            val result = notices.showSnackbar(notice.message, notice.action,
+                duration = if (notice.action == null) SnackbarDuration.Short else SnackbarDuration.Long)
             if (result == SnackbarResult.ActionPerformed) notice.run?.invoke()
         }
     }
     val loaded = model.active
+    LaunchedEffect(loaded?.book?.id, model.canUndoAlias) {
+        if (!model.canUndoAlias && notices.currentSnackbarData?.visuals?.actionLabel == "撤销") {
+            notices.currentSnackbarData?.dismiss()
+        }
+    }
     BackHandler(enabled = loaded != null || model.panel != null) {
         when {
             model.panel != null -> model.dismiss()
@@ -101,6 +108,9 @@ private fun QuietReader(model: ReaderModel) {
             containerColor = MaterialTheme.colorScheme.surface,
             contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) }
         ) {
+            if (model.panelHint.isNotBlank()) {
+                Text(model.panelHint, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+            }
             PanelContent(panel, model, loaded)
         }
     }

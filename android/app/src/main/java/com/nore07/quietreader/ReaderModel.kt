@@ -23,7 +23,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Panel { Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber }
+enum class Panel {
+    Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber,
+    Terms, EditTerm, PickAlias, TermCard, Inherit
+}
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
 
 class ReaderModel(private val app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
@@ -43,7 +46,17 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     var appearance by mutableStateOf(Appearance.read(prefs))
         private set
     var menu by mutableStateOf(false)
-    var panel by mutableStateOf<Panel?>(null)
+    private var currentPanel by mutableStateOf<Panel?>(null)
+    var panelHint by mutableStateOf("")
+        private set
+    var panel: Panel?
+        get() = currentPanel
+        set(value) {
+            panelHint = ""
+            currentPanel = value
+        }
+
+    fun reportInPanel(message: String) { panelHint = message }
     var working by mutableStateOf(false)
         private set
     var pendingText by mutableStateOf<Uri?>(null)
@@ -78,13 +91,14 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     private fun report(error: Exception) {
         if (error is CancellationException) throw error
         failureKind = error.javaClass.simpleName
-        notify(when (error) {
+        val message = when (error) {
             is SecurityException -> "文件未获授权，请重新选择"
             is IOException -> "无法读写文件，请检查文件和剩余空间"
             is IllegalArgumentException -> error.message?.takeIf { it.length < 65 && '/' !in it && '\\' !in it }
                 ?: "书籍内容无效，请检查文件"
             else -> "操作失败，已保留原数据"
-        })
+        }
+        if (panel != null) reportInPanel(message) else notify(message)
     }
 
     private fun loadJob(uri: Uri? = null, task: () -> Loaded) {
@@ -93,11 +107,13 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         failureKind = null
         viewModelScope.launch {
             try {
-                val (loaded, jumps) = withContext(io) {
+                val (loaded, jumps, storedTerms) = withContext(io) {
                     val book = task()
-                    book to library.history(book.book.id)
+                    Triple(book, library.history(book.book.id), db.terms().list(book.book.id))
                 }
                 loadEpoch++
+                clearTerms()
+                terms = storedTerms
                 history = jumps
                 stopSearch()
                 atEnd = false
@@ -283,6 +299,10 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun dismiss() {
         pendingText = null
+        selectedText = ""
+        selectedTerm = null
+        inheritFrom = null
+        sourceTerms = emptyList()
         editingBook = null
         editingMark = null
         panel = null
@@ -290,6 +310,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun closeBook() {
         save()
+        clearTerms()
         if (active?.doc?.pdf == true) PdfBook.clear()
         loadEpoch++
         stopSearch()
@@ -298,6 +319,159 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         active = null
         dismiss()
         menu = false
+    }
+
+    var terms by mutableStateOf<List<Term>>(emptyList())
+        private set
+    var selectedTerm by mutableStateOf<Term?>(null)
+        private set
+    var selectedText by mutableStateOf("")
+        private set
+    var selectionPosition by mutableStateOf(Position())
+        private set
+    var inheritFrom by mutableStateOf<Book?>(null)
+        private set
+    var sourceTerms by mutableStateOf<List<Term>>(emptyList())
+        private set
+    private var undoTicket = 0L
+    private var lastUndo by mutableStateOf<AliasUndo?>(null)
+    val canUndoAlias: Boolean get() = lastUndo != null
+
+    private fun expireUndo() {
+        undoTicket++
+        lastUndo = null
+    }
+
+    private fun clearTerms() {
+        expireUndo()
+        selectedText = ""
+        selectedTerm = null
+        terms = emptyList()
+        sourceTerms = emptyList()
+        inheritFrom = null
+    }
+
+    fun showTerm(term: Term) {
+        if (term.bookId != active?.book?.id || term !in terms) return
+        selectedTerm = term
+        selectedText = ""
+        menu = false
+        panel = Panel.TermCard
+    }
+
+    fun selection(text: String, at: Position, action: TextAction) {
+        val loaded = active ?: return
+        if (loaded.doc.pdf) return
+        val raw = text.trim()
+        if (raw.isEmpty()) return
+        selectionPosition = loaded.doc.clamp(at)
+        selectedText = cleanName(raw)
+        selectedTerm = null
+        menu = false
+        when (action) {
+            TextAction.Search -> {
+                find(SearchQuery(raw.take(128)))
+                panel = Panel.Search
+            }
+            TextAction.Bookmark -> editMark(Bookmark.at(loaded, selectionPosition))
+            TextAction.Create, TextAction.Alias -> {
+                val existing = terms.find { item -> item.names().any { it.equals(selectedText, true) } }
+                when {
+                    selectedText.length > Term.MAX_NAME -> notify("请选取不超过 60 字的称呼")
+                    existing != null -> showTerm(existing)
+                    action == TextAction.Create -> panel = Panel.EditTerm
+                    terms.isEmpty() -> {
+                        notify("可以先创建一个词条")
+                        panel = Panel.EditTerm
+                    }
+                    else -> panel = Panel.PickAlias
+                }
+            }
+        }
+    }
+
+    fun editTerm(term: Term? = null) {
+        selectedTerm = term
+        selectedText = ""
+        panel = Panel.EditTerm
+    }
+
+    fun replaceTerm(value: Term, prior: Term?) {
+        if (active?.book?.id != value.bookId) return
+        write({ saveTerm(value, prior) }) { saved ->
+            expireUndo()
+            terms = (terms.filterNot { it.id == saved.id } + saved).sortedBy { it.name }
+            if (search.query.aliases.isNotEmpty()) stopSearch()
+            showTerm(saved)
+        }
+    }
+
+    fun removeTerm(term: Term) {
+        if (active?.book?.id != term.bookId) return
+        write({ dropTerm(term) }) {
+            expireUndo()
+            terms = terms.filterNot { it.id == term.id }
+            if (search.query.aliases.isNotEmpty()) stopSearch()
+            selectedTerm = null
+            panel = Panel.Terms
+        }
+    }
+
+    fun addAlias(term: Term) {
+        if (term.bookId != active?.book?.id || selectedText.isBlank() || term !in terms) return
+        val value = term.copy(aliases = term.aliases + selectedText)
+        write({ saveTerm(value, term) }) { saved ->
+            terms = terms.map { if (it.id == saved.id) saved else it }
+            val undo = AliasUndo(loadEpoch, ++undoTicket, term, saved)
+            lastUndo = undo
+            dismiss()
+            if (search.query.aliases.isNotEmpty()) stopSearch()
+            notify("已添加到「" + term.name.take(12) + "」的别名", "撤销") { undoAlias(undo) }
+        }
+    }
+
+    private fun undoAlias(undo: AliasUndo) {
+        val current = terms.find { it.id == undo.after.id }
+        if (!undo.allowed(loadEpoch, undoTicket, current) || undo != lastUndo) {
+            notify("词条或书籍已变动，无法撤销")
+            return
+        }
+        expireUndo()
+        write({ saveTerm(undo.before, undo.after) }) { restored ->
+            terms = terms.map { if (it.id == restored.id) restored else it }
+            if (selectedTerm?.id == restored.id) selectedTerm = restored
+            if (search.query.aliases.isNotEmpty()) stopSearch()
+            notify("已撤销这次添加")
+        }
+    }
+
+    fun findTerm(term: Term) {
+        if (term !in terms) return
+        find(term.query())
+        panel = Panel.Search
+    }
+
+    fun chooseSource(book: Book?) {
+        inheritFrom = book
+        sourceTerms = emptyList()
+        panel = Panel.Inherit
+        if (book != null) write({ db.terms().list(book.id) }) {
+            if (inheritFrom?.id == book.id && panel == Panel.Inherit) sourceTerms = it
+        }
+    }
+
+    fun copyTerms(selection: List<Term>) {
+        val target = active?.book?.id ?: return
+        val source = inheritFrom?.id ?: return
+        if (selection.isEmpty()) return
+        write({ inherit(source, target, selection) to db.terms().list(target) }) { (result, list) ->
+            terms = list
+            expireUndo()
+            inheritFrom = null
+            sourceTerms = emptyList()
+            panel = Panel.Terms
+            reportInPanel("已新增 " + result.accepted.size + " 条，跳过 " + result.skipped.size + " 条")
+        }
     }
 
     override fun onCleared() {

@@ -13,6 +13,11 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.MotionEvent
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.text.Selection
+import android.view.textclassifier.TextClassifier
 import android.view.ViewConfiguration
 import android.widget.TextView
 import androidx.compose.ui.unit.IntSize
@@ -82,10 +87,18 @@ fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, sourc
     return PageLayout(start, styled, edges)
 }
 
+enum class TextAction(val label: String) { Create("建词条"), Alias("加别名"), Search("搜索"), Bookmark("书签") }
+data class SelectedWords(val text: String, val from: Int)
+
 @android.annotation.SuppressLint("WrongConstant")
 class PageText(context: Context) : TextView(context) {
     var turn: (Int) -> Unit = {}
     var tap: (Float, Float) -> Unit = { _,_ -> }
+    var selectionChanged: (SelectedWords?) -> Unit = {}
+    var selectionAction: (SelectedWords, TextAction) -> Unit = { _, _ -> }
+    private var actionMode: ActionMode? = null
+    private var handlingNative = false
+    private var nativeCancelled = false
     private var beginX = 0f
     private var beginY = 0f
     private var blocked = false
@@ -99,6 +112,26 @@ class PageText(context: Context) : TextView(context) {
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         if (android.os.Build.VERSION.SDK_INT >= 28) isFallbackLineSpacing = false
+        setTextIsSelectable(true)
+        setTextClassifier(TextClassifier.NO_OP)
+        customSelectionActionModeCallback = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                actionMode = mode
+                TextAction.entries.forEachIndexed { i, item ->
+                    menu.add(0, 0x715100 + i, i, item.label).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                }
+                return true
+            }
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                val choice = TextAction.entries.getOrNull(item.itemId - 0x715100) ?: return false
+                useSelection(choice)
+                return true
+            }
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (actionMode === mode) actionMode = null
+            }
+        }
         isClickable = true
     }
 
@@ -112,8 +145,47 @@ class PageText(context: Context) : TextView(context) {
         }
         if (currentTextColor != ink) setTextColor(ink)
         if (bound !== contents) {
-            text = contents
+            if (hasSelection()) clearSelectionState()
+            setText(contents, BufferType.SPANNABLE)
             bound = contents
+        }
+    }
+
+    private fun words(): SelectedWords? {
+        val a = minOf(selectionStart, selectionEnd)
+        val b = maxOf(selectionStart, selectionEnd)
+        if (a < 0 || b > text.length || a == b) return null
+        val selected = text.subSequence(a, b).toString()
+        val start = selected.indexOfFirst { !it.isWhitespace() }
+        if (start < 0) return null
+        return SelectedWords(selected.trim(), a + start)
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (isAttachedToWindow && bound != null) post { if (isAttachedToWindow) selectionChanged(words()) }
+    }
+
+    fun clearSelectionState() {
+        actionMode?.finish()
+        (text as? Spannable)?.let(Selection::removeSelection)
+        selectionChanged(null)
+    }
+
+    fun useSelection(choice: TextAction) {
+        val selected = words() ?: return
+        clearSelectionState()
+        selectionAction(selected, choice)
+    }
+
+    private fun nativeTouch(event: MotionEvent, cancel: Boolean = false) {
+        if (nativeCancelled) return
+        val forwarded = if (cancel) MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL } else event
+        handlingNative = true
+        try { super.onTouchEvent(forwarded) }
+        finally {
+            handlingNative = false
+            if (cancel) { forwarded.recycle(); nativeCancelled = true }
         }
     }
 
@@ -123,12 +195,26 @@ class PageText(context: Context) : TextView(context) {
                 beginX = event.x
                 beginY = event.y
                 blocked = hasSelection()
+                nativeCancelled = false
+                nativeTouch(event)
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> blocked = true
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                blocked = true
+                nativeTouch(event, cancel = true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val drag = abs(event.x - beginX) > slop || abs(event.y - beginY) > slop
+                nativeTouch(event, cancel = drag && !blocked && !hasSelection())
+            }
             MotionEvent.ACTION_UP -> {
                 val dx = event.x - beginX
                 val dy = event.y - beginY
-                if (!blocked && !hasSelection()) {
+                val longPress = event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()
+                val selecting = blocked || hasSelection()
+                nativeTouch(event, cancel = !selecting && !longPress)
+                if (selecting && blocked && abs(dx) < slop && abs(dy) < slop && !longPress) {
+                    clearSelectionState()
+                } else if (!selecting && !hasSelection()) {
                     if (abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.3f) {
                         turn(if (dx < 0) 1 else -1)
                     } else if (abs(dx) < slop && abs(dy) < slop &&
@@ -160,6 +246,7 @@ class PageText(context: Context) : TextView(context) {
     }
 
     override fun performClick(): Boolean {
+        if (handlingNative || hasSelection()) return true
         super.performClick()
         val (x, y) = touch ?: (width / 2f to height / 2f)
         touch = null

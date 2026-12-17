@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import androidx.core.graphics.createBitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import java.io.File
@@ -105,7 +106,7 @@ object PdfBook {
                     postTranslate((w - page.width * scale) / 2 + view.pan.x * downsample,
                         (h - page.height * scale) / 2 + view.pan.y * downsample)
                 }
-                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+                createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                     it.eraseColor(Color.WHITE)
                     page.render(it, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 }

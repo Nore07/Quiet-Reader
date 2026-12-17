@@ -47,6 +47,11 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
             }
         }
         Panel.PageNumber -> if (loaded != null) PageNumberPanel(model, loaded.doc.chapters.size)
+        Panel.Terms -> TermListPanel(model)
+        Panel.EditTerm -> if (loaded != null) EditTermPanel(model, loaded.book.id)
+        Panel.PickAlias -> TermListPanel(model, picker = true)
+        Panel.TermCard -> model.selectedTerm?.let { TermCardPanel(model, it) }
+        Panel.Inherit -> InheritPanel(model)
         Panel.BookInfo -> model.editingBook?.let { BookInfoPanel(model, it) }
         Panel.Bookmarks -> if (loaded != null) BookmarksPanel(model, loaded)
         Panel.EditMark -> model.editingMark?.let { EditBookmarkPanel(model, it) }
