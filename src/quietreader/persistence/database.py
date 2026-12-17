@@ -93,7 +93,7 @@ def _check_integrity(conn):
 
 def _book_values(row, ordinal):
     # Preserve extension fields from old catalogs even when this UI does not use them.
-    extra = {k: v for k, v in row.items() if k != "id" and k not in _BOOK_FIELDS}
+    extra = {k: v for k, v in row.items() if k != "id" and (k not in _BOOK_FIELDS or v is None)}
     return (row["id"], ordinal, *(row.get(key) for key in _BOOK_FIELDS),
             json.dumps(extra, ensure_ascii=False) if extra else None)
 
@@ -229,7 +229,7 @@ def load(path, *, read_only=False):
         return _read(conn)
 
 
-def create(path: Path, state: dict, origin: str):
+def create(path: Path, state: dict, origin: str, *, before_publish=None):
     """Build, commit and independently reopen a staging DB before publishing it."""
     if path.exists():
         raise FileExistsError(path)
@@ -247,6 +247,8 @@ def create(path: Path, state: dict, origin: str):
         if (check != state or token != revision or source != origin
                 or any(list(check[d]) != list(state[d]) for d in _HISTORY)):
             raise ValueError("SQLite migration did not round-trip")
+        if before_publish is not None:
+            before_publish()
         # Both operations fail if another writer has already published the target.
         if os.name == "nt":
             retry_busy(os.rename, candidate, path)
@@ -274,6 +276,11 @@ def backup(path: Path, destination: Path):
         if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise sqlite3.OperationalError("Library is busy")
 
+    if destination.is_symlink():
+        raise UnsupportedDatabase()
+    if destination.exists():
+        with _connect(destination, "ro") as existing:
+            _check_format(existing)
     with TemporaryDirectory(prefix=".quietreader-backup-", dir=path.parent) as staging:
         candidate = Path(staging) / BACKUP_NAME
         with _connect(path, "ro") as source, _connect(candidate, "rwc") as target:

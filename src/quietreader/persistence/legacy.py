@@ -3,16 +3,31 @@ import json
 from pathlib import Path
 
 from quietreader.domain.models import Settings
+from quietreader.library.shelf import BOOKSHELF_DIR
 from quietreader.persistence.atomic import retry_busy
 
 
 # The last JSON release capped each file at 16 MiB. Allow larger older, valid
 # libraries without letting a broken file consume an unbounded amount of RAM.
 _MAX_LEGACY_BYTES = 64 * 1024 * 1024
+STATE_FILES = ("state.json", "state.backup.json")
+TERM_NOTES_FILES = ("term_notes.json", "term_notes.backup.json", "term_notes.rollback.json")
 
 
 class LegacyError(ValueError):
     """A source cannot safely be converted. Leave every original untouched."""
+
+
+def source_stamp(directory: Path):
+    """Detect files being copied into the directory while migration is running."""
+    stamp = {}
+    for name in (*STATE_FILES, *TERM_NOTES_FILES, "shelf.pending.json"):
+        try:
+            info = (directory / name).lstat()
+        except FileNotFoundError:
+            continue
+        stamp[name] = (info.st_ino, info.st_size, info.st_mtime_ns)
+    return stamp
 
 
 def _unique_object(pairs):
@@ -25,11 +40,13 @@ def _unique_object(pairs):
 
 
 def _document(path, versions):
+    if path.is_symlink():
+        raise LegacyError("Unsupported legacy file")
     try:
         size = path.stat().st_size
     except FileNotFoundError:
         return None
-    if size > _MAX_LEGACY_BYTES or path.is_symlink():
+    if size > _MAX_LEGACY_BYTES:
         raise LegacyError("Unsupported legacy file")
     value = json.loads(retry_busy(path.read_bytes), object_pairs_hook=_unique_object)
     if not isinstance(value, dict):
@@ -38,6 +55,11 @@ def _document(path, versions):
     if type(version) is not int or version not in versions:
         raise LegacyError("Unsupported version")
     return value
+
+
+def read_state_file(path):
+    """Apply the same validation before rebasing paths in a staged copy."""
+    return _document(path, (0, 1))
 
 
 def _primary(directory, name, versions):
@@ -158,16 +180,17 @@ def read(directory: Path, state: dict):
         _read_state(primary, state)
     notes, notes_from_backup = _primary(directory, "term_notes", (0, 1, 2))
     rollback = directory / "term_notes.rollback.json"
-    committed = (primary or {}).get("notes_generation", "")
+    if primary is None and ((notes is not None and (directory / BOOKSHELF_DIR).is_dir())
+                            or (directory / "shelf.pending.json").exists()):
+        raise LegacyError("Missing the legacy catalog")
+    committed = _string((primary or {}).get("notes_generation", ""))
     # In 1.0.1 the main file was the commit point. Resolve the pair in
     # memory, leaving the legacy rollback file and both JSON files alone.
-    if rollback.exists() and (notes or {}).get("generation", "") != committed:
+    if _string((notes or {}).get("generation", "")) != committed:
         previous = _document(rollback, (0, 1, 2))
         if previous is None or previous.get("generation", "") != committed:
-            raise LegacyError("Unmatched term rollback")
+            raise LegacyError("Unmatched term files")
         notes = previous
-    if notes is None and committed:
-        raise LegacyError("Expected a separate term file")
     if notes is not None:
         if "term_notes" not in notes:
             raise LegacyError("Missing term mapping")

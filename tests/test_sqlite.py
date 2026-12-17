@@ -160,3 +160,16 @@ def test_future_sqlite_schema_cannot_be_written(tmp_path):
     with pytest.raises(database.UnsupportedDatabase):
         database.save(path, revision, state, initial_state())
     assert path.read_bytes() == original
+
+
+def test_backup_will_not_replace_an_unknown_database(tmp_path):
+    source = tmp_path / database.FILENAME
+    backup = tmp_path / database.BACKUP_NAME
+    database.create(source, sample_state(), "new")
+    database.backup(source, backup)
+    with closing(sqlite3.connect(backup)) as sql:
+        sql.execute("PRAGMA user_version=99")
+    original = backup.read_bytes()
+    with pytest.raises(database.UnsupportedDatabase):
+        database.backup(source, backup)
+    assert backup.read_bytes() == original

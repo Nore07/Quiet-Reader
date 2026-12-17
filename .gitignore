@@ -49,6 +49,13 @@ Thumbs.db
 /scripts/packaged_smoke.py
 /scripts/validate-codex-skills.mjs
 /data/
+quietreader.sqlite3
+quietreader.sqlite3-*
+quietreader.backup.sqlite3
+quietreader.backup.sqlite3-*
+.quietreader-sqlite-*/
+.quietreader-backup-*/
+.quietreader-migration-*/
 
 # Local output
 *.log

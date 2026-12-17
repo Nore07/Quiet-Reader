@@ -159,6 +159,10 @@ class StateStore:
                 # is missing. The user may have deliberately removed annotations.
                 self._open_backup()
                 return
+            elif any(self.path.with_name(self.path.name + suffix).exists()
+                     for suffix in ("-journal", "-wal", "-shm")):
+                self._protect(_INVALID_DB)
+                return
             else:
                 self._initialize(directory)
                 if self.read_only:
@@ -187,9 +191,14 @@ class StateStore:
         self.warning = self.term_notes_warning = self.save_error = message
 
     def _initialize(self, directory):
+        def check_source():
+            if legacy.source_stamp(directory) != original or self.backup.exists():
+                raise legacy.LegacyError("Library changed while converting")
+
         try:
+            original = legacy.source_stamp(directory)
             self.origin = legacy.read(directory, self.state)
-            self._revision = database.create(self.path, self.state, self.origin)
+            self._revision = database.create(self.path, self.state, self.origin, before_publish=check_source)
         except _READ_ERRORS:
             self._protect(_MIGRATION_ERROR)
             return

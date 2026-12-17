@@ -2,8 +2,11 @@
 from contextlib import closing
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -179,6 +182,35 @@ def test_partial_copy_with_missing_expected_sidecar_waits_for_complete_files(tmp
     assert StateStore(tmp_path).migrated
 
 
+def test_updated_source_during_conversion_is_retried_without_a_stale_database(tmp_path, monkeypatch):
+    state, _ = legacy(tmp_path)
+    old_write = database._write
+
+    def update_legacy(*args):
+        old_write(*args)
+        state["positions"][state["last_book"]]["offset"] = 4321
+        write(tmp_path / "state.json", state)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "_write", update_legacy)
+        db = StateStore(tmp_path)
+        assert db.read_only and not db.path.exists()
+    db = StateStore(tmp_path)
+    assert db.migrated and db.state["positions"] == state["positions"]
+
+
+def test_optional_book_properties_from_old_versions_can_be_null(tmp_path):
+    state, _ = legacy(tmp_path)
+    state["books"][0].update(encoding=None, source_path=None, custom_field="原本的值")
+    write(tmp_path / "state.json", state)
+    db = StateStore(tmp_path)
+    assert db.migrated and not db.read_only
+    record = db.state["books"][0]
+    assert record["custom_field"] == "原本的值"
+    assert db.state["positions"] == state["positions"]
+    assert StateStore(tmp_path).state == db.state
+
+
 @pytest.mark.parametrize("failure", [OSError("disk full"), sqlite3.OperationalError("busy")])
 def test_failed_conversion_is_retryable(tmp_path, monkeypatch, failure):
     state, _ = legacy(tmp_path)
@@ -212,6 +244,7 @@ def test_real_legacy_directory_then_portable_relocation(tmp_path):
     db = StateStore(new)
     assert db.migrated
     key = db.state["last_book"]
+    assert key == state["last_book"]
     row = db.state["books"][0]
     assert row["id"] == key and Path(row["path"]).read_bytes() == source.read_bytes()
     for name in ["bookmarks", "positions", "jump_history", "forward_history", "term_notes"]:
@@ -227,6 +260,103 @@ def test_real_legacy_directory_then_portable_relocation(tmp_path):
     assert restored.state["last_book"] == key
     assert Path(restored.state["books"][0]["path"]).is_relative_to(moved)
     assert restored.state["term_notes"][key][0]["aliases"] == ["青松", "松木"]
+
+
+def test_legacy_directory_with_both_shelf_names_preserves_colliding_paths_and_rollback(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    state, notes = legacy(old)
+    first = Path(state["books"][0]["path"])
+    second = old / "书架" / first.parent.name / first.name
+    second.parent.mkdir(parents=True)
+    second.write_text("完全不同的书", encoding="utf-8")
+    state["books"][1]["path"] = str(second)
+    write(old / "state.json", dict(state, notes_generation="saved"))
+    write(old / "term_notes.rollback.json", dict(notes, generation="saved"))
+    write(old / "term_notes.json", dict(version=2, generation="unfinished", term_notes={}))
+    before = originals(old)
+    assert migrate_legacy_data(old, new)
+    store = StateStore(new)
+    assert store.migrated and not store.read_only
+    for row, source in zip(store.state["books"], [first, second], strict=True):
+        assert Path(row["path"]).is_relative_to(new)
+        assert Path(row["path"]).read_bytes() == source.read_bytes()
+    assert store.state["term_notes"][state["last_book"]][0]["aliases"] == ["青松", "松木"]
+    assert originals(old) == before
+
+
+@pytest.mark.parametrize("missing", ["state", "wrong-generation", "database"])
+def test_incomplete_copy_never_overrides_files_with_a_partial_database(tmp_path, missing):
+    state, notes = legacy(tmp_path)
+    if missing == "state":
+        (tmp_path / "state.json").rename(tmp_path / "held.json")
+    elif missing == "database":
+        (tmp_path / (database.FILENAME + "-journal")).write_bytes(b"incomplete")
+    else:
+        write(tmp_path / "state.json", dict(state, notes_generation="one"))
+        write(tmp_path / "term_notes.json", dict(notes, generation="two"))
+    before = originals(tmp_path)
+    store = StateStore(tmp_path)
+    assert store.read_only and not store.path.exists() and not store.backup.exists()
+    assert originals(tmp_path) == before
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_migrate_interrupted_legacy_shelf_move(tmp_path, committed):
+    from quietreader.library.change import ShelfChange
+    from quietreader.library.shelf import ShelfManager
+
+    state, _ = legacy(tmp_path)
+    shelf = ShelfManager(tmp_path)
+    shelf.create_category("新分类")
+    record = state["books"][0]
+    source = Path(record["path"])
+    original = source.read_bytes()
+    plan = ShelfChange(shelf, [record])
+    target = plan.move(source, "新分类")
+    plan.apply()
+    if committed:
+        record["path"] = str(target)
+        write(tmp_path / "state.json", dict(state, shelf_generation=plan.token))
+    store = StateStore(tmp_path)
+    assert store.migrated and not store.read_only and not plan.journal.exists()
+    assert target.exists() == committed and source.exists() != committed
+    assert Path(store.state["books"][0]["path"]).read_bytes() == original
+    assert store.state["bookmarks"] == state["bookmarks"]
+
+
+@pytest.mark.parametrize("initial", [True, False])
+def test_process_crash_before_commit_is_recoverable(tmp_path, initial):
+    legacy(tmp_path)
+    before = originals(tmp_path)
+    if not initial:
+        expected = StateStore(tmp_path).state
+    code = """
+import os, sys
+from pathlib import Path
+from quietreader.persistence import database
+from quietreader.persistence.store import StateStore
+write = database._write
+def crash(conn, *args):
+    conn.execute("PRAGMA cache_size=3")
+    write(conn, *args)
+    os._exit(71)
+database._write = crash
+db = StateStore(Path(sys.argv[1]))
+db.state["positions"].clear()
+db.state["bookmarks"].clear()
+db.state["term_notes"] = {"x": [dict(term=str(n), note="a"*1000) for n in range(200)]}
+db.save()
+"""
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"))
+    child = subprocess.run([sys.executable, "-c", code, str(tmp_path)], env=env, timeout=25)
+    assert child.returncode == 71 and originals(tmp_path) == before
+    assert (tmp_path / database.FILENAME).exists() != initial
+    recovered = StateStore(tmp_path)
+    assert recovered.migrated == initial and not recovered.read_only
+    assert recovered.state["bookmarks"] and recovered.state["positions"]
+    if not initial:
+        assert recovered.state == expected
+    assert originals(tmp_path) == before
 
 
 def test_existing_sqlite_wins_over_stale_json(tmp_path):

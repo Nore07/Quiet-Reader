@@ -7,13 +7,13 @@ import shutil
 import sys
 import tempfile
 
-from quietreader.library.shelf import BOOKSHELF_DIR, SUPPORTED_SUFFIXES, UNCLASSIFIED, book_id_for_path
+from quietreader.library.shelf import BOOKSHELF_DIR, SUPPORTED_SUFFIXES, UNCLASSIFIED
+from quietreader.persistence.legacy import STATE_FILES, TERM_NOTES_FILES, read_state_file
 
 
 LEGACY_BOOKSHELF_DIR = "书架"
 LEGACY_UNCLASSIFIED_DIR = "未分类"
-STATE_FILES = ("state.json", "state.backup.json")
-TERM_NOTES_FILES = ("term_notes.json", "term_notes.backup.json")
+SHELF_NAMES = (LEGACY_BOOKSHELF_DIR, BOOKSHELF_DIR)
 
 
 def application_root() -> Path:
@@ -44,20 +44,22 @@ def legacy_migration_needed(legacy_directory: Path, destination: Path) -> bool:
         (legacy / name).is_file() and not (legacy / name).is_symlink()
         for name in (*STATE_FILES, *TERM_NOTES_FILES)
     )
-    old_bookshelf = legacy / LEGACY_BOOKSHELF_DIR
-    has_bookshelf = old_bookshelf.is_dir() and not old_bookshelf.is_symlink()
-    return legacy.is_dir() and (has_state or has_bookshelf)
+    return legacy.is_dir() and (has_state or any(_plain_directory(legacy / name) for name in SHELF_NAMES))
+
+
+def _plain_directory(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink() and not path.is_junction()
 
 
 def _copy_bookshelf(source: Path, destination: Path) -> dict[str, str]:
-    if source.is_symlink() or not source.is_dir():
+    if not _plain_directory(source):
         return {}
 
-    categories = [entry for entry in source.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    categories = [entry for entry in source.iterdir() if _plain_directory(entry)]
     categories.sort(key=lambda entry: (entry.name.casefold() != LEGACY_UNCLASSIFIED_DIR.casefold(), entry.name.casefold()))
     target_root = destination / BOOKSHELF_DIR
     category_names: dict[str, str] = {}
-    used_names: set[str] = set()
+    used_names = {p.name.casefold() for p in target_root.iterdir()} if target_root.exists() else set()
 
     for category in categories:
         desired = UNCLASSIFIED if category.name.casefold() == LEGACY_UNCLASSIFIED_DIR.casefold() else category.name
@@ -85,20 +87,17 @@ def _rewrite_state_paths(
     staged_bookshelf: Path,
     final_bookshelf: Path,
     category_names: dict[str, str],
-) -> dict[str, str]:
+) -> None:
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return {}
-    if not isinstance(state, dict):
-        return {}
-
-    try:
+        state = read_state_file(path)
         old_root = old_bookshelf.resolve()
-    except OSError:
-        return {}
+    except (OSError, ValueError, TypeError, RecursionError):
+        # Preserve a damaged primary as-is for the backup selection logic.
+        return
+    if state is None:
+        return
 
-    id_map: dict[str, str] = {}
+    changed = False
     books = state.get("books")
     if isinstance(books, list):
         for record in books:
@@ -118,40 +117,15 @@ def _rewrite_state_paths(
             if not staged_path.is_file():
                 continue
 
-            old_id = record.get("id")
-            new_path = final_bookshelf / category / relative.parts[1]
-            new_id = old_id if record.get("stable_id") and old_id else book_id_for_path(new_path)
-            record["path"] = str(new_path.resolve())
-            record["id"] = new_id
-            if isinstance(old_id, str):
-                id_map[old_id] = new_id
+            # The original ID also keys progress, annotations, histories and
+            # rollback files. Re-hashing it here could overwrite other records.
+            record["path"] = str((final_bookshelf / category / relative.parts[1]).resolve())
+            record["stable_id"] = True
+            changed = True
 
-    for key in ("positions", "bookmarks", "term_notes", "jump_history", "forward_history"):
-        records = state.get(key)
-        if isinstance(records, dict):
-            state[key] = {id_map.get(book_id, book_id): value for book_id, value in records.items()}
-    if isinstance(state.get("last_book"), str):
-        state["last_book"] = id_map.get(state["last_book"], state["last_book"])
-
-    path.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    return id_map
-
-
-def _rewrite_term_notes_paths(path: Path, id_map: dict[str, str]) -> None:
-    if not id_map:
-        return
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return
-    if not isinstance(payload, dict) or not isinstance(payload.get("term_notes"), dict):
-        return
-    remapped = {}
-    for book_id, value in payload["term_notes"].items():
-        target_id = id_map.get(book_id, book_id)
-        remapped.setdefault(target_id, value)
-    payload["term_notes"] = remapped
-    path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    if changed:
+        path.write_text(json.dumps(state, ensure_ascii=False, separators=(",", ":")),
+                        encoding="utf-8", errors="backslashreplace")
 
 
 def migrate_legacy_data(legacy_directory: Path, destination: Path) -> bool:
@@ -171,24 +145,15 @@ def migrate_legacy_data(legacy_directory: Path, destination: Path) -> bool:
             if source.is_file() and not source.is_symlink():
                 shutil.copy2(source, staged / name)
 
-        old_bookshelf = legacy / LEGACY_BOOKSHELF_DIR
-        category_names = _copy_bookshelf(old_bookshelf, staged)
-        new_bookshelf = staged / BOOKSHELF_DIR
-        if category_names:
-            combined_id_map: dict[str, str] = {}
-            for name in STATE_FILES:
-                state_file = staged / name
-                if state_file.is_file():
-                    rewritten = _rewrite_state_paths(
-                        state_file, old_bookshelf, new_bookshelf, target / BOOKSHELF_DIR, category_names,
+        for folder in SHELF_NAMES:
+            old_bookshelf = legacy / folder
+            category_names = _copy_bookshelf(old_bookshelf, staged)
+            if category_names:
+                for name in STATE_FILES:
+                    _rewrite_state_paths(
+                        staged / name, old_bookshelf, staged / BOOKSHELF_DIR,
+                        target / BOOKSHELF_DIR, category_names,
                     )
-                    for old_id, new_id in rewritten.items():
-                        combined_id_map.setdefault(old_id, new_id)
-            if combined_id_map:
-                for name in TERM_NOTES_FILES:
-                    notes_file = staged / name
-                    if notes_file.is_file():
-                        _rewrite_term_notes_paths(notes_file, combined_id_map)
 
         if target.exists():
             if target.is_symlink() or not target.is_dir():
