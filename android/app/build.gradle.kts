@@ -5,6 +5,8 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val readiumTrial = providers.gradleProperty("readiumTrial").isPresent
+
 android {
     namespace = "com.nore07.quietreader"
     compileSdk = 36
@@ -28,6 +30,13 @@ android {
     testBuildType = "qa"
     // Run the same instrumented flows locally before requesting another device install.
     sourceSets.getByName("testQa").java.srcDir("src/androidTest/java")
+    if (readiumTrial) {
+        sourceSets.getByName("qa") {
+            manifest.srcFile("../readium-trial/AndroidManifest.xml")
+            java.srcDir("../readium-trial/main")
+        }
+        sourceSets.getByName("androidTest").java.srcDir("../readium-trial/test")
+    }
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {
@@ -38,6 +47,7 @@ android {
     }
     buildFeatures { compose = true }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = readiumTrial
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -47,6 +57,12 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    if (readiumTrial) {
+        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+        add("qaImplementation", "androidx.fragment:fragment-ktx:1.8.8")
+        add("qaImplementation", "org.readium.kotlin-toolkit:readium-streamer:3.1.2")
+        add("qaImplementation", "org.readium.kotlin-toolkit:readium-navigator:3.1.2")
+    }
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.ui:ui")
