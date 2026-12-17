@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from quietreader.domain.models import Settings
 from quietreader.persistence.store import MAX_TERM_TEXT
-from quietreader.ui.term_notes import compile_term_matcher, find_term_spans
+from quietreader.ui.term_notes import alias_from_selection, compile_term_matcher, find_term_spans
 from quietreader.ui.theme import colors
 from quietreader.i18n import tr
 from quietreader.ui.wheel_navigation import WheelPageAccumulator
@@ -82,6 +82,7 @@ class PageView(QWidget):
     term_hovered = Signal(object, object, str)
     term_hover_cleared = Signal()
     term_note_requested = Signal(str)
+    term_alias_requested = Signal(str)
     term_search_requested = Signal(str)
 
     _MAX_SECTION_PAGE_CACHE = 64
@@ -888,6 +889,11 @@ class PageView(QWidget):
                     label = tr("编辑词条标注…" if exists else "添加词条标注…", lang)
                     menu.addSeparator()
                     menu.addAction(label, lambda t=collapsed: self.term_note_requested.emit(t))
+                    if self._term_notes and not exists and alias_from_selection(collapsed):
+                        menu.addAction(
+                            tr("添加为已有词条的别名…", lang),
+                            lambda t=collapsed: self.term_alias_requested.emit(t),
+                        )
             else:
                 term_hit = self._term_hit_at_point(QPointF(pos))
                 if term_hit is not None:
@@ -911,6 +917,7 @@ class PageView(QWidget):
     def contextMenuEvent(self, event):
         menu = self.build_context_menu(event.pos())
         menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.selection.selectedText().replace("\u2029", "\n"))

@@ -1,21 +1,28 @@
 """In-book term matcher, hover preview card, and themed add/edit/import dialogs."""
 
 from dataclasses import asdict, is_dataclass
+from html import escape
 import re
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QRadioButton, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QVBoxLayout, QWidget,
 )
 
-from quietreader.i18n import tr
+from quietreader.i18n import resolve_language, tr
 from quietreader.persistence.store import (
-    MAX_TERM_NOTE, MAX_TERM_TEXT, normalize_term_aliases, normalize_term_note, normalize_term_text,
+    MAX_TERM_NOTE, MAX_TERM_TEXT, normalize_term_aliases, normalize_term_note, normalize_term_text, term_name_variants,
 )
 from quietreader.ui.theme import colors, stylesheet
+
+
+def alias_from_selection(text: str) -> str:
+    """Never truncate a selection or create a name the semicolon editor would split."""
+    alias = " ".join(text.replace("\x00", "").split())
+    return alias if len(alias) <= MAX_TERM_TEXT and ";" not in alias and "；" not in alias else ""
 
 
 def compile_term_matcher(records) -> tuple[list[dict], re.Pattern | None, dict[str, dict]]:
@@ -587,34 +594,17 @@ class _ChevronComboBox(QComboBox):
         painter.drawPath(path)
 
 
-class _ImportTermDelegate(QStyledItemDelegate):
-    """Crisp theme-matched checkbox and two-line item renderer for ImportTermNotesDialog."""
+class _TermListDelegate(QStyledItemDelegate):
+    """Two-line term previews, with checkboxes only for multi-select imports."""
 
     def __init__(self, palette: dict, parent=None):
         super().__init__(parent)
         self._palette = dict(palette)
 
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index):
-        opt = QStyleOptionViewItem(option)
-        self.initStyleOption(opt, index)
+    def _paint_checkbox(self, painter, opt):
+        c = self._palette
         widget = opt.widget
         style = widget.style() if widget is not None else None
-
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-
-        c = self._palette
-        row_rect = QRectF(opt.rect).adjusted(2.0, 1.0, -2.0, -1.0)
-        if opt.state & QStyle.StateFlag.State_Selected:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(c["selected"]))
-            painter.drawRoundedRect(row_rect, 6.0, 6.0)
-        elif opt.state & QStyle.StateFlag.State_MouseOver:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(c.get("accent_hover", c["button"])))
-            painter.drawRoundedRect(row_rect, 6.0, 6.0)
-
         if style is not None:
             ind_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, widget)
             text_rect = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, opt, widget)
@@ -647,12 +637,33 @@ class _ImportTermDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor(c.get("line_strong", c["line"])), 1.5))
             painter.setBrush(QColor(c.get("elevated", c["paper"])))
             painter.drawRoundedRect(box_rect, 4.0, 4.0)
+        return max(text_rect.left(), int(bx + box_size + 10))
 
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        c = self._palette
+        row_rect = QRectF(opt.rect).adjusted(2.0, 1.0, -2.0, -1.0)
+        if opt.state & QStyle.StateFlag.State_Selected:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(c["selected"]))
+            painter.drawRoundedRect(row_rect, 6.0, 6.0)
+        elif opt.state & QStyle.StateFlag.State_MouseOver:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(c.get("accent_hover", c["button"])))
+            painter.drawRoundedRect(row_rect, 6.0, 6.0)
+
+        checkable = bool(opt.features & QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator)
+        left_x = self._paint_checkbox(painter, opt) if checkable else opt.rect.left() + 10
         term = index.data(Qt.ItemDataRole.UserRole) or ""
         note_flat = index.data(Qt.ItemDataRole.UserRole + 2) or ""
         exists_tag = index.data(Qt.ItemDataRole.UserRole + 3) or ""
 
-        left_x = max(text_rect.left(), int(bx + box_size + 10))
         right_x = opt.rect.right() - 10
         avail_w = max(40, right_x - left_x)
 
@@ -672,6 +683,9 @@ class _ImportTermDelegate(QStyledItemDelegate):
         top_y = opt.rect.top() + max(4, (opt.rect.height() - total_h) // 2)
 
         tag_w = 0
+        if exists_tag and not checkable:
+            remaining = max(0, avail_w - title_metrics.horizontalAdvance(term) - 12)
+            exists_tag = body_metrics.elidedText(exists_tag, Qt.TextElideMode.ElideRight, remaining)
         if exists_tag:
             tag_w = body_metrics.horizontalAdvance(exists_tag) + 10
         term_elided = title_metrics.elidedText(term, Qt.TextElideMode.ElideRight, max(24, avail_w - tag_w))
@@ -709,6 +723,123 @@ class _ImportTermDelegate(QStyledItemDelegate):
         note_flat = index.data(Qt.ItemDataRole.UserRole + 2) or ""
         h = metrics.height() * (2 if note_flat else 1) + (18 if note_flat else 14)
         return QSize(max(120, option.rect.width()), max(44 if note_flat else 32, h))
+
+
+class TermAliasDialog(QDialog):
+    """Pick one term for the selected text without opening the full editor."""
+
+    def __init__(self, *, alias: str, records: list[dict], theme="system", language="system", parent=None):
+        super().__init__(parent)
+        palette = colors(theme)
+        self.setStyleSheet(stylesheet(palette))
+        self.setModal(True)
+        self.setWindowTitle(tr("添加别名", language))
+        self.setMinimumWidth(300)
+        self.resize(min(400, parent.width() - 28) if parent else 400, 338)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(9)
+
+        prompt = QLabel(self)
+        prompt.setTextFormat(Qt.TextFormat.PlainText)
+        prompt.setObjectName("settingsRowTitle")
+        prompt.setWordWrap(True)
+        prompt.ensurePolished()
+        question = "“{alias}”是哪个词条的别名？"
+        metrics = prompt.fontMetrics()
+        available = self.minimumWidth() - 30 - metrics.horizontalAdvance(tr(question, language, alias=""))
+        short = metrics.elidedText(alias, Qt.TextElideMode.ElideMiddle, max(90, available))
+        prompt.setText(tr(question, language, alias=short))
+        if short != alias:
+            prompt.setAccessibleName(tr(question, language, alias=alias))
+            prompt.setToolTip("<p>" + escape(alias) + "</p>")
+        outer.addWidget(prompt)
+        self.filter_input = QLineEdit(self)
+        self.filter_input.setPlaceholderText(tr("搜索词条、别名或说明", language))
+        self.filter_input.setAccessibleName(self.filter_input.placeholderText())
+        self.filter_input.setClearButtonEnabled(True)
+        self.filter_input.installEventFilter(self)
+        outer.addWidget(self.filter_input)
+
+        self.term_list = QListWidget(self)
+        self.term_list.setObjectName("importTermList")
+        self.term_list.setAccessibleName(tr("词条", language))
+        self.term_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.term_list.setItemDelegate(_TermListDelegate(palette, self.term_list))
+        self.term_list.setMouseTracking(True)
+        self._name_separator = "、" if resolve_language(language) == "zh_CN" else ", "
+        self._choices = []
+        for record in records:
+            names = term_name_variants(record)
+            note = record.get("note", "")
+            if not names or not note.strip():
+                continue
+            self._choices.append((record, names, [name.casefold() for name in names], note.casefold()))
+        outer.addWidget(self.term_list, 1)
+        self.empty_label = QLabel(tr("没有匹配的词条", language), self)
+        self.empty_label.setObjectName("status")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        outer.addWidget(self.empty_label, 1)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        cancel = QPushButton(tr("取消", language), self)
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        actions.addWidget(cancel)
+        self.add_button = QPushButton(tr("添加别名", language), self)
+        self.add_button.setObjectName("primary")
+        self.add_button.setDefault(True)
+        self.add_button.clicked.connect(self.accept)
+        actions.addWidget(self.add_button)
+        outer.addLayout(actions)
+
+        self.filter_input.textChanged.connect(self._apply_filter)
+        self.term_list.itemActivated.connect(self.accept)
+        self._apply_filter()
+        self.filter_input.setFocus()
+
+    def _apply_filter(self, text=""):
+        query = text.strip().casefold()
+        # A person's name should come before other notes that mention them.
+        exact, partial, mentions = [], [], []
+        for record, names, keys, note in self._choices:
+            if not query or query in keys:
+                exact.append((record, names))
+            elif any(query in key for key in keys):
+                partial.append((record, names))
+            elif query in note:
+                mentions.append((record, names))
+
+        self.term_list.clear()
+        for record, names in exact + partial + mentions:
+            item = QListWidgetItem(names[0], self.term_list)
+            item.setData(Qt.ItemDataRole.UserRole, record["term"])
+            item.setData(Qt.ItemDataRole.UserRole + 2, " ".join(record["note"].split()))
+            item.setData(Qt.ItemDataRole.UserRole + 3, self._name_separator.join(names[1:]))
+            item.setToolTip("<p>" + "<br>".join(escape(s) for s in [*names, record["note"]]) + "</p>")
+        found = self.term_list.count() > 0
+        self.term_list.setVisible(found)
+        self.empty_label.setVisible(not found)
+        self.add_button.setEnabled(found)
+        if found:
+            self.term_list.setCurrentRow(0)
+            self.term_list.scrollToTop()
+
+    def eventFilter(self, watched, event):
+        if (watched is self.filter_input and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)):
+            QApplication.sendEvent(self.term_list, event)
+            return True
+        return super().eventFilter(watched, event)
+
+    def selected_term(self) -> str:
+        item = self.term_list.currentItem()
+        return item.data(Qt.ItemDataRole.UserRole) if item else ""
+
+    def accept(self):
+        if self.selected_term():
+            super().accept()
 
 
 class ImportTermNotesDialog(QDialog):
@@ -782,7 +913,7 @@ class ImportTermNotesDialog(QDialog):
         self.term_list.setObjectName("importTermList")
         self.term_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.term_list.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.term_list.setItemDelegate(_ImportTermDelegate(self._palette, self.term_list))
+        self.term_list.setItemDelegate(_TermListDelegate(self._palette, self.term_list))
         self.term_list.itemChanged.connect(self._sync_counts)
         outer.addWidget(self.term_list, 1)
 

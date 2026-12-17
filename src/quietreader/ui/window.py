@@ -41,7 +41,9 @@ from quietreader.ui.icons import render_icon_pixmap, vector_icon
 from quietreader.ui.reader import PageView
 from quietreader.ui.settings import SettingsDialog
 from quietreader.ui.settings_page import SettingsPage
-from quietreader.ui.term_notes import ImportTermNotesDialog, TermHoverCard, TermNoteDialog
+from quietreader.ui.term_notes import (
+    ImportTermNotesDialog, TermAliasDialog, TermHoverCard, TermNoteDialog, alias_from_selection,
+)
 from quietreader.ui.theme import colors, stylesheet
 from quietreader.ui.tokens import (
     COMPACT_BRAND_BREAKPOINT, CRUMB_MIN_WIDTH, NARROW_BREAKPOINT, READING_LINE_EM, TOPBAR_HEIGHT,
@@ -1526,6 +1528,7 @@ class MainWindow(QMainWindow):
         self.reader.term_hovered.connect(self._on_term_hovered)
         self.reader.term_hover_cleared.connect(self._on_term_hover_cleared)
         self.reader.term_note_requested.connect(self.open_term_note_dialog)
+        self.reader.term_alias_requested.connect(self.open_term_alias_dialog)
         self.reader.term_search_requested.connect(self.search_in_book)
         reading.addWidget(self.reader, 1)
 
@@ -3730,6 +3733,39 @@ class MainWindow(QMainWindow):
         self.set_status(status_key, term=clean_term)
         return True
 
+    def add_term_alias(self, term: str, alias: str) -> bool:
+        """Append a name without rewriting the original note or any previous aliases."""
+        if not self.book or self.moyu_mode:
+            return False
+        if self.store.read_only or self.store.term_notes_read_only:
+            self.set_status(self._term_notes_read_only_warning(), notify_in_focus=True)
+            return False
+        alias = alias_from_selection(alias)
+        if not alias:
+            return False
+
+        # The picker is modal but the book or its annotations can still be reloaded.
+        records = self.get_term_notes()
+        key = alias.casefold()
+        target = None
+        for idx, record in enumerate(records):
+            if any(key == name.casefold() for name in term_name_variants(record)):
+                self.set_status("词条名称已被其他词条使用：{name}", name=alias, notify_in_focus=True)
+                return False
+            if record.get("term") == term:
+                target = idx
+        if target is None:
+            self.set_status("词条已变更，请重新选择。", notify_in_focus=True)
+            return False
+
+        record = records[target]
+        records[target] = {**record, "aliases": [*record.get("aliases", []), alias]}
+        if not self._commit_annotations("term_notes", records):
+            return False
+        self._refresh_term_notes(select_term=term)
+        self.set_status("已将“{alias}”添加为“{term}”的别名。", alias=alias, term=term, notify_in_focus=True)
+        return True
+
     def remove_term_note(self, term: str) -> bool:
         if not self.book:
             return False
@@ -3972,6 +4008,36 @@ class MainWindow(QMainWindow):
             return False
         result = self.import_term_notes_from_book(source_id, selected_terms, overwrite=overwrite)
         return bool(result["added"] or result["updated"])
+
+    def open_term_alias_dialog(self, alias: str) -> bool:
+        alias = alias_from_selection(alias)
+        records = self.get_term_notes()
+        if not self.book or self.moyu_mode or not alias or not records:
+            return False
+        if self.store.read_only or self.store.term_notes_read_only:
+            self.set_status(self._term_notes_read_only_warning(), notify_in_focus=True)
+            return False
+        self._hide_term_hover()
+        book_id = self.book.id
+        dialog = TermAliasDialog(
+            alias=alias, records=records, theme=self.settings.theme,
+            language=self.settings.language, parent=self,
+        )
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            if not self.book or self.book.id != book_id:
+                self.set_status("书籍已切换，未添加别名。", notify_in_focus=True)
+                return False
+            if not self.add_term_alias(dialog.selected_term(), alias):
+                return False
+            self.reader.selection.clearSelection()
+            self.reader.update()
+            return True
+        finally:
+            dialog.deleteLater()
+            if self.reader.isVisible():
+                self.reader.setFocus()
 
     def open_term_note_dialog(self, term: str = ""):
         if not self.book or self.moyu_mode:

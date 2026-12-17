@@ -311,6 +311,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
         font-weight: 600;
     }}
     QPushButton#primary:hover {{ background: {c['selected']}; color: {c['ink']}; border-color: {c['accent']}; }}
+    QPushButton#primary:disabled {{ background: {c['button']}; color: {c['muted']}; border-color: {c['line']}; }}
     QPushButton#quietAction {{ color: {c['muted']}; background: transparent; border-color: transparent; }}
     QPushButton#quietAction:hover {{ color: {c['ink']}; background: {accent_hover}; border-color: {c['line']}; }}
     QPushButton#secondaryAction {{ color: {ink_secondary}; background: {c['button']}; border-color: {c['line']}; }}

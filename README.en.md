@@ -22,7 +22,9 @@ Use the sidebar to switch between contents, bookmarks, and book info. Click the 
 
 ![The term “电车” is marked in the text with its note visible, and the book’s terms are listed in the sidebar](docs/screenshots/term-notes.png)
 
-Select a word in the text, right-click, and choose **Add term note** to enter a note. You can also open **Terms** in the sidebar and click **Add**. Matching terms are marked in the text; hover over a marked term to read its note. Use the list to filter, edit, or delete notes. Double-click a term to search for it in the book, or import terms from another book.
+Select a word in the text, right-click, and choose **Add term note** to enter a note. You can also open **Terms** in the sidebar and click **Add**. Matching terms are marked in the text. Hover over a marked term to read its note. Use the list to filter, edit, or delete notes. Double-click a term to search for it in the book, or import terms from another book.
+
+To link a new nickname to an existing note, select it in the text, right-click, and choose **Add as an alias to an existing term…**. Search by name, alias, or note, then double-click a result or press Enter. Both names share the same note. This also works in Focus mode.
 
 ### Search within a book
 
