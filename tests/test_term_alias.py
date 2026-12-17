@@ -220,3 +220,76 @@ def test_switching_books_during_choice_cannot_link_in_another_book(window, tmp_p
     assert window.book.id != first_id
     assert not window.get_term_notes(first_id)[0]["aliases"]
     assert not window.get_term_notes()[0]["aliases"]
+
+
+def search_hits(window):
+    for _ in range(150):
+        if window._book_search_request is None and window._book_search_cancel_event is None:
+            return [window.book.sections[i].text[start:end] for i, start, end in window._search_matches]
+        QTest.qWait(20)
+    pytest.fail("Book search did not finish")
+
+
+def test_search_from_alias_or_list_includes_all_names_but_ctrl_f_is_literal(window):
+    assert window.upsert_term_note("陆行舟", "船长", aliases=["阿舟", "小舟"])
+    reader = window.reader
+    start = reader.text.index("小舟")
+    menu = reader.build_context_menu(reader.term_span_rect(start, start + 2).center())
+    action = next(a for a in menu.actions() if "搜索" in a.text())
+    assert "陆行舟" in action.text() and "别名" in action.text()
+    action.trigger()
+    expected = ["小舟", "陆行舟", "阿舟"] * 2
+    assert search_hits(window) == expected
+    assert window.search_input.text() == "陆行舟"
+    assert window.search_alias_label.isVisible()
+    assert window.search_preview.isVisible()
+    QTest.keyClick(window.search_input, Qt.Key.Key_Return)
+    assert window._search_index == 1
+    window.resize(880, 600)
+    QTest.qWait(220)
+    assert window.search_alias_label.isVisible() and window._search_index == 1
+    QTest.keyClick(window.search_input, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert search_hits(window) == ["陆行舟"] * 2
+    assert not window.search_alias_label.isVisible()
+    window.close_book_search()
+    window.term_notes_list.itemDoubleClicked.emit(window.term_notes_list.item(0))
+    assert search_hits(window) == expected
+    window.search_input.setText("小舟")
+    assert search_hits(window) == ["小舟"] * 2
+    assert not window.search_alias_label.isVisible()
+    window.open_book_search(initial_query="陆行舟")
+    assert search_hits(window) == ["陆行舟"] * 2
+
+
+def test_term_search_uses_longest_literal_names_across_chapters_and_tracks_edits(window, tmp_path):
+    other = tmp_path / "别称.txt"
+    other.write_text("第一章 起点\n🌊海风起。海。A+B，aaab。\n第二章 终点\na+b。海风。", encoding="utf-8")
+    second = window.add_book_paths([other])[0]
+    window._loaded(load_book(second["path"]))
+    assert window.upsert_term_note("海", "记号", aliases=["海风", "A+B"])
+    window.term_notes_list.itemDoubleClicked.emit(window.term_notes_list.item(0))
+    assert search_hits(window) == ["海风", "海", "A+B", "a+b", "海风"]
+    assert window._search_section_match_ranges == {0: (0, 3), 1: (3, 5)}
+    window._go_to_search_match(3)
+    assert window.section_index == 1 and window.reader.offset == 0
+    assert window.upsert_term_note("海", "记号", original_term="海", aliases=["海风"])
+    assert search_hits(window) == ["海风", "海", "海风"]
+    assert window.section_index == 1 and window.reader.offset == 0
+    assert window.remove_term_note("海")
+    assert search_hits(window) == ["海"] * 3
+    assert not window.search_alias_label.isVisible()
+
+
+def test_term_search_without_aliases_and_switching_books(window, tmp_path):
+    assert window.upsert_term_note("陆行舟", "船长")
+    window.term_notes_list.itemDoubleClicked.emit(window.term_notes_list.item(0))
+    assert search_hits(window) == ["陆行舟"] * 2
+    assert not window.search_alias_label.isVisible()
+    assert window.add_term_alias("陆行舟", "小舟")
+    assert search_hits(window) == ["小舟", "陆行舟"] * 2
+    other = tmp_path / "来信.txt"
+    other.write_text("小舟。陆行舟。", encoding="utf-8")
+    window._loaded(load_book(window.add_book_paths([other])[0]["path"]))
+    window.open_book_search(initial_query="陆行舟")
+    assert search_hits(window) == ["陆行舟"]
+    assert not window.search_alias_label.isVisible()

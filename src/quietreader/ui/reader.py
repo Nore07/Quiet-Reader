@@ -219,6 +219,15 @@ class PageView(QWidget):
         self._rebuild_term_spans()
         self.update()
 
+    def term_names(self, name: str) -> tuple[str, ...]:
+        record = self._term_lookup.get(name.casefold())
+        return (record["term"], *record["aliases"]) if record else ()
+
+    def term_search_label(self, name: str) -> str:
+        names = self.term_names(name)
+        text = "搜索“{term}”及其别名" if len(names) > 1 else "在全书搜索：“{term}”"
+        return tr(text, self.settings.language, term=names[0] if names else name)
+
     def _rebuild_term_spans(self):
         spans = find_term_spans(self.text, self._term_pattern, self._term_lookup)
         self._term_spans = spans
@@ -881,6 +890,7 @@ class PageView(QWidget):
         action = menu.addAction(tr("复制选中文字", lang), self.copy)
         action.setEnabled(self.selection.hasSelection())
         if self.text:
+            search_term = None
             if self.selection.hasSelection():
                 raw_selected = self.selection.selectedText().replace("\u2029", "\n")
                 collapsed = " ".join(raw_selected.replace("\x00", "").split())
@@ -889,6 +899,8 @@ class PageView(QWidget):
                     label = tr("编辑词条标注…" if exists else "添加词条标注…", lang)
                     menu.addSeparator()
                     menu.addAction(label, lambda t=collapsed: self.term_note_requested.emit(t))
+                    if exists:
+                        search_term = self._term_lookup[collapsed.casefold()]["term"]
                     if self._term_notes and not exists and alias_from_selection(collapsed):
                         menu.addAction(
                             tr("添加为已有词条的别名…", lang),
@@ -903,11 +915,12 @@ class PageView(QWidget):
                         tr("编辑词条标注：“{term}”", lang, term=term),
                         lambda t=term: self.term_note_requested.emit(t),
                     )
-                    if not self.focus_mode:
-                        menu.addAction(
-                            tr("在全书搜索：“{term}”", lang, term=term),
-                            lambda t=term: self.term_search_requested.emit(t),
-                        )
+                    search_term = term
+            if search_term and not self.focus_mode:
+                menu.addAction(
+                    self.term_search_label(search_term),
+                    lambda t=search_term: self.term_search_requested.emit(t),
+                )
         if self.focus_mode:
             menu.addSeparator()
             menu.addAction(tr("重新采样背景色", lang), self.resample_requested.emit)
