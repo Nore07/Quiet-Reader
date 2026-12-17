@@ -112,9 +112,6 @@ class PageView(QWidget):
         self.image_hint.setObjectName("focusImageHint")
         self.image_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.image_hint.hide()
-        self._image_wheel_pause = QTimer(self)
-        self._image_wheel_pause.setSingleShot(True)
-        self._image_wheel_pause.setInterval(280)
         self._image_resources = {}
         self.image_sizes = {}
         self.links = []
@@ -703,7 +700,6 @@ class PageView(QWidget):
     def _sync_image_hint(self):
         if not self.focus_mode or not self._next_page_has_image():
             self.image_hint.hide()
-            self._image_wheel_pause.stop()
             return
 
         # Keep the hint outside the text document so it cannot change pagination.
@@ -738,16 +734,8 @@ class PageView(QWidget):
         self._resize_reflow_timer.start()
 
     def _emit_wheel_turn(self, direction):
-        # Consume the rest of a continuous scroll when it lands on a warning.
-        if direction > 0 and self._image_wheel_pause.isActive():
-            self._image_wheel_pause.start()
-            return
         self.clear_term_hover()
         self.turned.emit(direction)
-        if direction > 0 and not self.image_hint.isHidden():
-            self._image_wheel_pause.start()
-        else:
-            self._image_wheel_pause.stop()
 
     def _term_underline_pen(self, palette: dict) -> QPen:
         is_dark_paper = QColor(palette["paper"]).lightness() < 128
@@ -820,7 +808,7 @@ class PageView(QWidget):
         painter.restore()
 
     def wheelEvent(self, event):
-        self._wheel_page_accumulator.handle(event)
+        self._wheel_page_accumulator.handle(event, pause_before_next=not self.image_hint.isHidden())
 
     def paintEvent(self, event):
         painter = QPainter(self)

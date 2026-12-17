@@ -134,22 +134,25 @@ def test_focus_looks_only_at_next_section_first_page_and_clears_on_switch(window
     assert not reader.image_hint.isVisible()
 
 
+def wheel(widget, angle=0, *, pixels=0, phase=Qt.ScrollPhase.NoScrollPhase,
+          modifiers=Qt.KeyboardModifier.NoModifier):
+    event = QWheelEvent(
+        QPointF(30, 40), QPointF(30, 40), QPoint(0, pixels), QPoint(0, angle),
+        Qt.MouseButton.NoButton, modifiers, phase, False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
 def test_focus_continuous_wheel_and_held_key_pause_before_an_image(window, tmp_path):
     reader = illustrated_book(window, tmp_path, "海边。", "候船室。", "\ufffc", "海上。")
-
-    def scroll(delta):
-        event = QWheelEvent(
-            QPointF(30, 40), QPointF(30, 40), QPoint(), QPoint(0, delta),
-            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
-        )
-        QApplication.sendEvent(reader, event)
-
-    scroll(-360)
+    wheel(reader, -360)
     assert window.section_index == 1 and reader.image_hint.isVisible()
-    scroll(-120)
+    for _ in range(4):
+        QTest.qWait(110)
+        wheel(reader, -120)
     assert window.section_index == 1
     QTest.qWait(400)
-    scroll(-120)
+    wheel(reader, -120)
     assert window.section_index == 2
     window.turn_page(-1)
     repeat = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier, "", True)
@@ -159,8 +162,70 @@ def test_focus_continuous_wheel_and_held_key_pause_before_an_image(window, tmp_p
     assert window.section_index == 2 and not reader.image_hint.isVisible()
     window.toggle_focus()
     window.open_section(0)
-    scroll(-120)
+    QTest.qWait(340)
+    wheel(reader, -120)
     assert window.section_index == 1 and not reader.image_hint.isVisible()
+
+
+@pytest.mark.parametrize("mode", ["reading", "focus", "moyu1", "moyu2"])
+def test_scroll_bursts_move_only_one_step_in_each_reading_mode(window, tmp_path, monkeypatch, mode):
+    open_sample(window, tmp_path)
+    if mode == "focus":
+        window.toggle_focus()
+    if mode.startswith("moyu"):
+        monkeypatch.setattr(window, "resample_focus_background", lambda **kwargs: None)
+        monkeypatch.setattr(window, "_sync_moyu_visibility", lambda **kwargs: None)
+        window.toggle_moyu_mode()
+        window._moyu_visibility_timer.stop()
+        if mode == "moyu2":
+            window.toggle_moyu_lines()
+        view = window.moyu_strip
+        assert view.line_count == int(mode[-1])
+        assert not window.reader.image_hint.isVisible()
+    else:
+        view = window.reader
+
+    def position():
+        return window._moyu_sentence_index if window.moyu_mode else window.reader.page
+
+    QTest.qWait(200)
+    assert position() == 0
+    wheel(view, -600)
+    assert position() == 1 and window.section_index == 0
+    for _ in range(6):
+        wheel(view, -120)
+    assert position() == 1
+    QTest.qWait(360)
+    assert position() == 1  # No backlog when the mouse stops.
+    wheel(view, -120)
+    assert position() == 2
+    wheel(view, 480)
+    wheel(view, 120)
+    assert position() == 1
+
+
+def test_wheel_preserves_small_steps_and_discards_momentum_and_modifiers(window, tmp_path):
+    open_sample(window, tmp_path)
+    reader = window.reader
+    wheel(reader, -60)
+    wheel(reader, -120, modifiers=Qt.KeyboardModifier.ControlModifier)
+    wheel(reader, -60)
+    assert reader.page == 0
+    wheel(reader, -60)
+    assert reader.page == 1
+    wheel(reader, pixels=-600)
+    assert reader.page == 1
+    QTest.qWait(360)
+    wheel(reader, pixels=-250, phase=Qt.ScrollPhase.ScrollMomentum)
+    assert reader.page == 1
+    wheel(reader, pixels=-35)
+    QTest.qWait(220)
+    wheel(reader, pixels=-30)
+    assert reader.page == 1
+    wheel(reader, pixels=-30)
+    assert reader.page == 2
+    QTest.keyClick(reader, Qt.Key.Key_PageDown)
+    assert reader.page == 3
 
 
 def test_empty_reader_shows_existing_actions_only(window, tmp_path, monkeypatch):
