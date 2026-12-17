@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Panel { Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search }
+enum class Panel { Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
 
 class ReaderModel(private val app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
@@ -290,6 +290,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun closeBook() {
         save()
+        if (active?.doc?.pdf == true) PdfBook.clear()
         loadEpoch++
         stopSearch()
         history = JumpHistory()

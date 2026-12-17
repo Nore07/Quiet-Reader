@@ -16,6 +16,9 @@ class QuietApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) EpubImages.clear()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            EpubImages.clear()
+            PdfBook.clear()
+        }
     }
 }

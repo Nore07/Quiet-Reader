@@ -12,6 +12,7 @@ data class Loaded(val book: Book, val doc: Document, val source: File, val dupli
 class Library(private val directory: File, val db: ReaderDatabase) {
     companion object {
         const val MAX_BYTES = 24 * 1024 * 1024
+        const val MAX_PDF_BYTES = 128 * 1024 * 1024
         private val validId = Regex("[a-f0-9]{64}")
     }
 
@@ -30,6 +31,7 @@ class Library(private val directory: File, val db: ReaderDatabase) {
         val tmp = File.createTempFile(".import-", ".part", directory)
         try {
             val md = MessageDigest.getInstance("SHA-256")
+            val isPdf = label.endsWith(".pdf", ignoreCase = true)
             tmp.outputStream().use { out ->
                 val block = ByteArray(64 * 1024)
                 var size = 0L
@@ -37,7 +39,8 @@ class Library(private val directory: File, val db: ReaderDatabase) {
                     val n = source.read(block)
                     if (n < 0) break
                     size += n
-                    require(size <= MAX_BYTES) { "书籍过大，本版单本支持 24 MiB 以内" }
+                    if (isPdf) require(size <= MAX_PDF_BYTES) { "PDF 超过 128 MiB，请分卷阅读" }
+                    else require(size <= MAX_BYTES) { "TXT 和 EPUB 单本最多 24 MiB" }
                     md.update(block, 0, n)
                     out.write(block, 0, n)
                 }
@@ -72,7 +75,8 @@ class Library(private val directory: File, val db: ReaderDatabase) {
         return when (format) {
             "TXT" -> TextBook.decode(source.readBytes(), encoding)
             "EPUB" -> EpubBook.read(source)
-            else -> throw IllegalArgumentException("请选择 TXT 或 EPUB 文件")
+            "PDF" -> PdfBook.read(source)
+            else -> throw IllegalArgumentException("请选择 TXT、EPUB 或 PDF 文件")
         }
     }
 

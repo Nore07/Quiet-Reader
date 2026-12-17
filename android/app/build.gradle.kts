@@ -15,8 +15,8 @@ android {
         applicationId = "com.nore07.quietreader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -30,6 +30,7 @@ android {
     testBuildType = "qa"
     // Run the same instrumented flows locally before requesting another device install.
     sourceSets.getByName("testQa").java.srcDir("src/androidTest/java")
+    sourceSets.getByName("androidTest").java.srcDir("src/deviceTest/java")
     if (readiumTrial) {
         sourceSets.getByName("qa") {
             manifest.srcFile("../readium-trial/AndroidManifest.xml")

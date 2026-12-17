@@ -46,6 +46,7 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
                 }
             }
         }
+        Panel.PageNumber -> if (loaded != null) PageNumberPanel(model, loaded.doc.chapters.size)
         Panel.BookInfo -> model.editingBook?.let { BookInfoPanel(model, it) }
         Panel.Bookmarks -> if (loaded != null) BookmarksPanel(model, loaded)
         Panel.EditMark -> model.editingMark?.let { EditBookmarkPanel(model, it) }

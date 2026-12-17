@@ -35,6 +35,10 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
+    if (loaded.doc.pdf) {
+        PdfScreen(model, loaded)
+        return
+    }
     val doc = loaded.doc
     val pos = model.position
     val chapter = doc.chapters[pos.chapter]

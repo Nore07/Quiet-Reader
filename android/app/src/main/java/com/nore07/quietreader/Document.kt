@@ -24,7 +24,8 @@ data class Document(
     val encoding: String = "",
     val cover: String = "",
     val toc: List<ContentsEntry> = emptyList(),
-    val mixedLayout: Boolean = false
+    val mixedLayout: Boolean = false,
+    val pdf: Boolean = false
 ) {
     init { require(chapters.isNotEmpty()) { "书中没有可阅读的章节" } }
     val contents by lazy {
@@ -74,6 +75,7 @@ data class Document(
 
     fun totalProgress(position: Position, lastPage: Boolean = false): Float {
         val p = clamp(position)
+        if (pdf) return (p.chapter + 1f) / chapters.size
         if (lastPage && p.chapter == chapters.lastIndex) return 1f
         return (starts[p.chapter] + p.offset).toFloat() / starts.last().coerceAtLeast(1)
     }

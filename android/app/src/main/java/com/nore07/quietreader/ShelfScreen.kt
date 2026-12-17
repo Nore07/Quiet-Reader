@@ -154,7 +154,7 @@ private fun EmptyShelf(model: ReaderModel, add: () -> Unit) {
             Spacer(Modifier.height(36.dp))
             Text("书架还是空的", fontSize = 23.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
-            Text("导入 TXT 或 EPUB，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
+            Text("导入 TXT、EPUB 或 PDF，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
             Spacer(Modifier.height(32.dp))
             Button(onClick = add, enabled = !model.working, modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
                 Icon(Icons.Default.Add, null, Modifier.size(20.dp))
