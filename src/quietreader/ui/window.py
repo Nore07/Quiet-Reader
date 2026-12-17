@@ -23,7 +23,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QInputDialog, QLineEdit,
     QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QProgressDialog,
-    QSizeGrip, QSizePolicy, QProgressBar, QStackedWidget, QStyle, QStyledItemDelegate,
+    QSizeGrip, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate,
     QSystemTrayIcon, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -44,7 +44,7 @@ from quietreader.ui.settings_page import SettingsPage
 from quietreader.ui.term_notes import ImportTermNotesDialog, TermHoverCard, TermNoteDialog
 from quietreader.ui.theme import colors, stylesheet
 from quietreader.ui.tokens import (
-    COMPACT_BRAND_BREAKPOINT, CRUMB_MIN_WIDTH, NARROW_BREAKPOINT, TOPBAR_HEIGHT,
+    COMPACT_BRAND_BREAKPOINT, CRUMB_MIN_WIDTH, NARROW_BREAKPOINT, READING_LINE_EM, TOPBAR_HEIGHT,
 )
 from quietreader.i18n import tr, install_qt_translator, resolve_language
 from quietreader.ui.layout_panel import LayoutPanel
@@ -918,6 +918,8 @@ class MainWindow(QMainWindow):
         self._book_search_cancel_event = None
         self._book_search_request = None
         self.status_source = ("离线优先。添加书籍即可开始阅读。", {})
+        self._save_failure = ""
+        self._status_pinned = False
         self._toast_status_source = None
         self.tray = None
         self.hotkey = None
@@ -1010,14 +1012,57 @@ class MainWindow(QMainWindow):
         self._themed_controls.append(button)
         return button
 
+    def _build_welcome(self):
+        self.welcome = QWidget()
+        layout = QVBoxLayout(self.welcome)
+        layout.setContentsMargins(10, 0, 10, 32)
+        layout.setSpacing(0)
+        layout.addStretch()
+        for text, name, gap in (
+            ("一 段 留 给 自 己 的 时 间", "welcomeKicker", 10),
+            ("把喧闹留在书页之外。", "welcomeTitle", 26),
+        ):
+            label = self._label(text, name)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            layout.addSpacing(gap)
+        self.welcome_button = QPushButton()
+        self.welcome_button.setObjectName("primary")
+        self.welcome_button.setMinimumWidth(162)
+        self.welcome_button.setFixedHeight(38)
+        self.welcome_button.clicked.connect(self._welcome_action)
+        layout.addWidget(self.welcome_button, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addSpacing(12)
+        self.welcome_hint = self._label("也可以拖入 TXT、EPUB 或 PDF 文件", "welcomeHint")
+        self.welcome_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.welcome_hint.setWordWrap(True)
+        layout.addWidget(self.welcome_hint)
+        layout.addStretch()
+
+    def _welcome_action(self):
+        if self.store.state["books"]:
+            self.show_shelf_page()
+        else:
+            self.choose_file()
+
+    def _sync_welcome(self):
+        if self.book:
+            return
+        has_books = bool(self.store.state["books"])
+        text = self.t("打开书架") if has_books else f"＋ {self.t('添加书籍')}     Ctrl+O"
+        self.welcome_button.setText(text)
+        self.welcome_button.setEnabled(not self.loading and (has_books or not self.store.read_only))
+        self.welcome_hint.setVisible(not self.store.read_only)
+
     def _build_ui(self):
         self.surface = WindowSurface()
         self.surface.setObjectName("surface")
         self.surface.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCentralWidget(self.surface)
         root = self.root_layout = QVBoxLayout(self.surface)
-        root.setContentsMargins(12, 6, 12, 6)
-        root.setSpacing(8)
+        root.setContentsMargins(12, 4, 12, 10)
+        root.setSpacing(6)
 
         # Single-row unified top bar (merges window chrome, navigation, context actions)
         header = self.title_bar = DragHeader()
@@ -1025,7 +1070,7 @@ class MainWindow(QMainWindow):
         header.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         header.setFixedHeight(TOPBAR_HEIGHT)
         top = self.topbar_layout = QHBoxLayout(header)
-        top.setContentsMargins(2, 4, 2, 6)
+        top.setContentsMargins(2, 3, 2, 3)
         top.setSpacing(5)
 
         self.brand_mark = QLabel()
@@ -1168,19 +1213,19 @@ class MainWindow(QMainWindow):
         self.hotkey_notice.hide()
         root.addWidget(self.hotkey_notice)
         body = self.body_layout = QHBoxLayout()
-        body.setSpacing(16)
+        body.setSpacing(12)
         self.sidebar = QWidget()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(232)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(10, 10, 10, 10)
+        side.setContentsMargins(10, 12, 10, 10)
         side.setSpacing(8)
 
         # Foliate-style compact book identity card at top of sidebar
         self.sidebar_book_card = QFrame(self.sidebar)
         self.sidebar_book_card.setObjectName("sidebarBookCard")
         card_layout = QHBoxLayout(self.sidebar_book_card)
-        card_layout.setContentsMargins(2, 2, 2, 10)
+        card_layout.setContentsMargins(4, 0, 0, 4)
         card_layout.setSpacing(10)
         self.sidebar_cover = QLabel(self.sidebar_book_card)
         self.sidebar_cover.setFixedSize(36, 48)
@@ -1226,6 +1271,10 @@ class MainWindow(QMainWindow):
         self.toc_filter.textChanged.connect(self._filter_chapters)
         toc_layout.addWidget(self.toc_filter)
         self.chapters = QListWidget()
+        self.chapters.setObjectName("chapters")
+        self.chapters.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.chapters.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.chapters.setResizeMode(QListView.ResizeMode.Adjust)
         self.chapters.setAccessibleName("书籍目录")
         self.chapters.itemActivated.connect(self._chapter_activated)
         self.chapters.itemClicked.connect(self._chapter_activated)
@@ -1366,26 +1415,20 @@ class MainWindow(QMainWindow):
         self.reading_tabs.setTabVisible(self.search_tab_index, False)
         side.addWidget(self.reading_tabs, 1)
 
-        self.book_progress_label = self._label("全书进度：--", "status")
-        self.book_progress_label.setAccessibleName("全书阅读进度")
-        self.book_progress_label.hide()
-        self.book_progress_bar = QProgressBar()
-        self.book_progress_bar.setObjectName("bookProgress")
-        self.book_progress_bar.setRange(0, 1000)
-        self.book_progress_bar.setTextVisible(False)
-        self.book_progress_bar.setFixedHeight(3)
-        self.book_progress_bar.setAccessibleName("全书阅读进度")
-        side.addWidget(self.book_progress_bar)
-        self.sidebar_status = self._label("本地阅读 · 无需联网", "status")
-        self.sidebar_status.hide()
-        self._update_sidebar_toggle()
         body.addWidget(self.sidebar)
 
         self.main_pages = QStackedWidget()
         self.reader_page = QWidget()
-        reading = self.reading_layout = QVBoxLayout(self.reader_page)
+        row = QHBoxLayout(self.reader_page)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self._build_welcome()
+        row.addWidget(self.welcome, 1)
+        self.reading_column = QWidget()
+        row.addWidget(self.reading_column, 1)
+        reading = self.reading_layout = QVBoxLayout(self.reading_column)
         reading.setContentsMargins(0, 0, 0, 0)
-        reading.setSpacing(4)
+        reading.setSpacing(1)
         # Keep hidden title labels synced for breadcrumb, window title, and tests
         self.book_title = self._label("一本书，一处安静", "bookTitle")
         self.book_title.hide()
@@ -1479,12 +1522,21 @@ class MainWindow(QMainWindow):
         self._themed_controls.append(self.progress)
         reading.addWidget(self.progress)
 
-        # Compact footer keeps page status and navigation actions on one line.
+        # Status and controls share a row unless a very narrow column needs both rows.
         self.reader_navigation = QWidget()
         self.reader_navigation.setObjectName("readerNavigation")
-        self.reader_navigation_layout = QHBoxLayout(self.reader_navigation)
+        self.reader_navigation.setMinimumHeight(26)
+        footer = QVBoxLayout(self.reader_navigation)
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.setSpacing(0)
+        self.footer_meta = QHBoxLayout()
+        self.footer_meta.addStretch(1)
+        footer.addLayout(self.footer_meta)
+        self.reader_navigation_layout = QHBoxLayout()
+        footer.addLayout(self.reader_navigation_layout)
+        self._stacked_footer = False
         navigation = self.reader_navigation_layout
-        navigation.setContentsMargins(4, 0, 4, 2)
+        navigation.setContentsMargins(2, 0, 2, 0)
         navigation.setSpacing(4)
         self.page_label = self._label("PageUp / PageDown", "pageStatus")
         self.page_label.setMinimumWidth(0)
@@ -1538,12 +1590,14 @@ class MainWindow(QMainWindow):
         self.jump_forward_label.hide()
         self.jump_forward_slot_layout.addWidget(self.jump_forward_button)
         self.jump_forward_slot.setFixedWidth(self.jump_forward_button.width())
-        self.previous_chapter = self._icon_button("prev_chapter", lambda: self.turn_chapter(-1), "上一章", size=13, fixed_size=(24, 22))
-        self.previous = self._icon_button("prev_page", lambda: self.turn_page(-1), "← 上一页", size=13, fixed_size=(24, 22))
-        self.next = self._icon_button("next_page", lambda: self.turn_page(1), "下一页 →", size=13, fixed_size=(24, 22))
-        self.next_chapter = self._icon_button("next_chapter", lambda: self.turn_chapter(1), "下一章", size=13, fixed_size=(24, 22))
+        self.previous_chapter = self._icon_button("prev_chapter", lambda: self.turn_chapter(-1), "上一章", size=13)
+        self.previous = self._icon_button("prev_page", lambda: self.turn_page(-1), "← 上一页", size=13)
+        self.next = self._icon_button("next_page", lambda: self.turn_page(1), "下一页 →", size=13)
+        self.next_chapter = self._icon_button("next_chapter", lambda: self.turn_chapter(1), "下一章", size=13)
         self.footer_book_progress = QLabel("", self.reader_navigation)
+        self.footer_book_progress.setAccessibleName("全书阅读进度")
         self.footer_book_progress.setObjectName("pageStatus")
+        self.footer_book_progress.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.footer_book_progress.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         navigation.addWidget(self.page_label)
         navigation.addStretch(1)
@@ -1584,15 +1638,12 @@ class MainWindow(QMainWindow):
         body.addWidget(self.main_pages, 1)
         self._sync_page_navigation()
         root.addLayout(body, 1)
-        bottom_widget = QWidget()
-        bottom = QHBoxLayout(bottom_widget)
-        bottom.setContentsMargins(0, 0, 0, 0)
-        self.status = self._label("离线优先。添加书籍即可开始阅读。", "status")
+        self.status = self._label("", "status")
         self.status.setWordWrap(True)
-        bottom.addWidget(self.status, 1)
-        self.grip = QSizeGrip(self)
-        bottom.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
-        root.addWidget(bottom_widget)
+        self.status.hide()
+        root.addWidget(self.status)
+        self.grip = QSizeGrip(self.surface)
+        self.grip.setFixedSize(12, 12)
         self.encoding_bar = QWidget()
         encoding_layout = QHBoxLayout(self.encoding_bar)
         encoding_layout.setContentsMargins(0, 0, 0, 0)
@@ -1608,7 +1659,7 @@ class MainWindow(QMainWindow):
         self.chrome_widgets = [
             header, self.shelf_narrow_bar, self.hotkey_notice, self.sidebar,
             self.progress,
-            self.reader_navigation, bottom_widget, self.encoding_bar,
+            self.reader_navigation, self.status, self.grip, self.encoding_bar,
         ]
         self.open_shortcut = QShortcut(QKeySequence("Ctrl+O"), self)
         self.open_shortcut.activated.connect(self.choose_file)
@@ -1662,7 +1713,6 @@ class MainWindow(QMainWindow):
         self.focus_popover.more_settings_requested.connect(lambda: self.show_settings(section="focus"))
         self.focus_popover.dismissed.connect(lambda: self.focus_button.setChecked(self.focus_mode))
         self.main_pages.currentChanged.connect(self._main_page_changed)
-        self._update_sidebar_book_card()
         self._update_progress()
         self._refresh_term_notes()
 
@@ -1722,13 +1772,15 @@ class MainWindow(QMainWindow):
             self.store.state["last_browse_dir"] = self._last_browse_dir
             self.schedule_save()
         if files:
-            self.start_shelf_import(files)
+            first_book = not self.book and self.main_pages.currentWidget() is self.reader_page
+            self.start_shelf_import(files, open_after=first_book and len(files) == 1)
 
     def start_shelf_import(self, paths, open_after=False, skipped_count=0):
         if self.closed or self.loading or self.store.read_only or not paths:
             return
         self.loading = True
         self.open_button.setEnabled(False)
+        self._sync_welcome()
         self.batch_task = ShelfImportTask(self.shelf_manager, [dict(r) for r in self.store.state["books"]], paths)
         self.batch_options = open_after, skipped_count
         self.batch_progress = QProgressDialog(self.t("正在添加书籍…"), self.t("取消"), 0, len(paths), self)
@@ -1751,6 +1803,7 @@ class MainWindow(QMainWindow):
         self.batch_progress.deleteLater()
         self.loading = False
         self.open_button.setEnabled(True)
+        self._sync_welcome()
         if result is None:
             self.set_status("导入失败，文件结构可能不受支持。请检查文件后重试。")
             return
@@ -2116,6 +2169,7 @@ class MainWindow(QMainWindow):
         self.reading_tabs.setTabVisible(self._tab_landmarks, False)
         self.encoding_button.hide()
         self.encoding_bar.hide()
+        self._sync_page_navigation()
         self._update_jump_navigation()
         self._update_header_crumb()
         self._update_progress()
@@ -2125,6 +2179,7 @@ class MainWindow(QMainWindow):
     def _refresh_shelf(self):
         if not hasattr(self, "shelf"):
             return
+        self._sync_welcome()
         positions = self.store.state.get("positions", {})
         records = [
             {**record, "_has_saved_position": record.get("id") in positions}
@@ -2150,6 +2205,7 @@ class MainWindow(QMainWindow):
         self.pending_path = Path(path)
         self.loading = True
         self.open_button.setEnabled(False)
+        self._sync_welcome()
         self.set_status("正在后台导入书籍…", notify=False)
         self.worker = ImportTask(path, encoding)
         self.worker.signals.loaded.connect(self._loaded)
@@ -2205,6 +2261,7 @@ class MainWindow(QMainWindow):
         if not self.chapters.count():
             for index, section in enumerate(book.sections):
                 item = QListWidgetItem(section.title)
+                item.setToolTip(html_escape(section.title))
                 item.setData(Qt.ItemDataRole.UserRole, (index, 0))
                 self.chapters.addItem(item)
         for entry in book.page_list:
@@ -2253,6 +2310,7 @@ class MainWindow(QMainWindow):
         if target is None and not entry.children:
             return
         item = QListWidgetItem(("　" * depth) + entry.label)
+        item.setToolTip(html_escape(entry.label))
         item.setData(Qt.ItemDataRole.UserRole, target)
         widget.addItem(item)
         for child in entry.children:
@@ -2297,12 +2355,14 @@ class MainWindow(QMainWindow):
     def _failed(self, message, encoding_choice):
         if self.focus_mode:
             self.toggle_focus()
-        self.set_status(message)
+        self.set_status(message, pinned=True)
         self.encoding_bar.setVisible(encoding_choice)
 
     def _finished(self):
         self.loading = False
         self.open_button.setEnabled(True)
+        self._sync_welcome()
+        self._sync_status()
         self.worker = None
 
     def retry_encoding(self):
@@ -3047,29 +3107,23 @@ class MainWindow(QMainWindow):
                 record["reading_progress"] = book_fraction
 
             self.page_label.setProperty("translation_source", None)
-            full_label = tr("{page} / {pages} 页 · 本章 {progress}", self.settings.language, page=self.reader.page + 1, pages=self.reader.page_count, progress=f"{chapter_fraction:.0%}")
-            compact_label = tr(
-                "{page}/{pages} · 本章{progress}", self.settings.language,
-                page=self.reader.page + 1, pages=self.reader.page_count,
-                progress=f"{chapter_fraction:.0%}",
-            )
-            self.page_label.setProperty("full_text", full_label)
-            self.page_label.setProperty("compact_text", compact_label)
-            self.page_label.setToolTip(full_label)
+            page = self.reader.page + 1
+            pages = self.reader.page_count
+            self.page_label.setProperty("full_text", self.t("{page} / {pages} 页", page=page, pages=pages))
+            self.page_label.setProperty("compact_text", f"{page}/{pages}")
+            detail = self.t("{page} / {pages} 页 · 本章 {progress}", page=page, pages=pages,
+                            progress=f"{chapter_fraction:.0%}")
+            self.page_label.setToolTip(detail)
+            self.progress.setToolTip(detail)
+            self.progress.setAccessibleDescription(detail)
             if not self.progress.isSliderDown():
                 self.progress.setValue(round(chapter_fraction * 1000))
             progress_pct = f"{book_fraction:.0%}"
-            self.book_progress_label.setText(self.t("全书进度：{progress}", progress=progress_pct))
-            self.book_progress_bar.setValue(round(book_fraction * 1000))
-            if hasattr(self, "footer_book_progress"):
-                self.footer_book_progress.setText(self.t("全书 {progress}", progress=progress_pct))
-            self._update_sidebar_book_card(progress_pct)
+            self.footer_book_progress.setText(self.t("全书 {progress}", progress=progress_pct))
         else:
-            self.book_progress_label.setText(self.t("全书进度：--"))
-            self.book_progress_bar.setValue(0)
-            if hasattr(self, "footer_book_progress"):
-                self.footer_book_progress.setText("")
-            self._update_sidebar_book_card("")
+            self.footer_book_progress.clear()
+            self.progress.setToolTip("")
+        self._update_sidebar_book_card()
         self._sync_reader_navigation_labels()
 
     def _seek(self):
@@ -3896,7 +3950,7 @@ class MainWindow(QMainWindow):
     def _refresh_recent(self):
         self._refresh_shelf()
 
-    def _update_sidebar_book_card(self, progress_pct: str = ""):
+    def _update_sidebar_book_card(self):
         if not hasattr(self, "sidebar_book_title"):
             return
         scale = self.sidebar_cover.devicePixelRatioF()
@@ -3907,7 +3961,8 @@ class MainWindow(QMainWindow):
         else:
             title = self.book_title.text().strip() or self.book.title
             fmt = {"EPUB": "EPUB", "PDF": "PDF"}.get(self.book.encoding, "TXT")
-            parts = [part for part in (self.book.author.strip(), fmt, progress_pct) if part]
+            encoding = self.book.encoding.upper() if fmt == "TXT" else ""
+            parts = [part for part in (self.book.author.strip(), fmt, encoding) if part]
             meta = " · ".join(parts)
             cover = render_cover_pixmap(
                 title, self.book.author, fmt, getattr(self.book, "cover", b""),
@@ -3916,7 +3971,9 @@ class MainWindow(QMainWindow):
         self.sidebar_cover.setPixmap(cover)
         title_metrics = QFontMetrics(self.sidebar_book_title.font())
         meta_metrics = QFontMetrics(self.sidebar_book_meta.font())
-        avail = max(40, self.sidebar.width() - 104)
+        show_cover = self.sidebar.width() >= 200
+        self.sidebar_cover.setVisible(show_cover)
+        avail = max(40, self.sidebar.width() - (104 if show_cover else 58))
         self.sidebar_book_title.setText(title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, avail))
         self.sidebar_book_title.setToolTip(title)
         self.sidebar_book_meta.setText(meta_metrics.elidedText(meta, Qt.TextElideMode.ElideRight, avail))
@@ -3933,7 +3990,9 @@ class MainWindow(QMainWindow):
             return
         title = self.book_title.text().strip()
         chapter = self.chapter_title.text().strip()
-        if self.width() >= CRUMB_MIN_WIDTH:
+        if not self.sidebar.isHidden() and chapter:
+            full = chapter
+        elif self.width() >= CRUMB_MIN_WIDTH:
             full = f"{title} · {chapter}" if chapter and chapter != title else title
         else:
             full = title
@@ -3972,6 +4031,16 @@ class MainWindow(QMainWindow):
             return
         current = self.main_pages.currentWidget()
         reading_active = current is self.reader_page
+        has_book = self.book is not None
+        show_reader_tools = reading_active and has_book and not self.focus_mode
+        self.welcome.setVisible(not has_book)
+        self.reading_column.setVisible(has_book)
+        self.reading_column.setMaximumWidth(
+            self.maximumWidth() if self.focus_mode else READING_LINE_EM * self.settings.font_size + 2 * self.settings.padding
+        )
+        self.progress.setVisible(has_book and not self.focus_mode)
+        self.reader_navigation.setVisible(has_book and not self.focus_mode)
+        self._sync_welcome()
         shelf_active = current is self.shelf
         settings_active = hasattr(self, "settings_page") and current is self.settings_page
         is_narrow = self.width() < NARROW_BREAKPOINT
@@ -4008,26 +4077,25 @@ class MainWindow(QMainWindow):
             self.brand_mark.setVisible(not settings_active and not self.focus_mode and self.width() >= COMPACT_BRAND_BREAKPOINT)
         self._sync_shelf_actions_placement(shelf_active, is_narrow)
         if hasattr(self, "layout_button"):
-            self.layout_button.setVisible(reading_active and not self.focus_mode)
+            self.layout_button.setVisible(show_reader_tools)
         if hasattr(self, "pin_button"):
             self.pin_button.setVisible(reading_active and not self.focus_mode)
         if hasattr(self, "focus_button"):
-            self.focus_button.setVisible(reading_active and not self.focus_mode)
+            self.focus_button.setVisible(show_reader_tools)
         if hasattr(self, "encoding_button"):
             self.encoding_button.setVisible(
                 reading_active and not self.focus_mode and self.book is not None and self.book.encoding not in ("EPUB", "PDF")
             )
         if hasattr(self, "sidebar"):
-            if reading_active and not self.focus_mode and not self.sidebar_collapsed:
+            if show_reader_tools and not self.sidebar_collapsed:
                 width = max(150, min(224, int(self.width() * 0.28)))
                 if self.sidebar.width() != width:
                     self.sidebar.setFixedWidth(width)
                     self._elide_term_note_items()
-                else:
-                    self.sidebar.setFixedWidth(width)
-            self.sidebar.setVisible(reading_active and not self.focus_mode and not self.sidebar_collapsed)
+                    self._update_sidebar_book_card()
+            self.sidebar.setVisible(show_reader_tools and not self.sidebar_collapsed)
         if hasattr(self, "sidebar_toggle"):
-            self.sidebar_toggle.setVisible(reading_active and not self.focus_mode)
+            self.sidebar_toggle.setVisible(show_reader_tools)
         self._sync_escape_shortcut()
         is_ultra_narrow = self.width() < 430
         if hasattr(self, "topbar_layout"):
@@ -4049,7 +4117,7 @@ class MainWindow(QMainWindow):
         self._sync_page_navigation()
 
     def toggle_sidebar(self, checked=False):
-        if self.focus_mode or self.main_pages.currentWidget() is not self.reader_page:
+        if not self.book or self.focus_mode or self.main_pages.currentWidget() is not self.reader_page:
             return
         self.sidebar_collapsed = not self.sidebar_collapsed
         if self.width() >= NARROW_BREAKPOINT:
@@ -4616,14 +4684,28 @@ class MainWindow(QMainWindow):
                 return max(44, self.surface.height() - anchor_y + 14)
         return 44
 
+    def _sync_status(self):
+        # Let normal notifications use the toast without displacing the page.
+        warning = self._save_failure or self.store.warning
+        if warning:
+            text = self.t(warning)
+        elif self._drag_hover_active:
+            will_open = self.book is None and self.main_pages.currentWidget() is self.reader_page
+            text = self.t("松开鼠标添加并打开书籍。" if will_open else "松开鼠标添加到书架。")
+        else:
+            source, values = self.status_source
+            text = self.t(source, **values)
+        self.status.setText(text)
+        visible = warning or self._drag_hover_active or self._status_pinned or (self.loading and not self.book)
+        self.status.setVisible(bool(visible) and not self.focus_mode)
+
     def set_status(
         self, source, notify=True, toast_action_text=None, toast_action=None,
-        notify_in_focus=False, **values,
+        notify_in_focus=False, pinned=False, **values,
     ):
         self.status_source = (source, values)
-        self.status.setProperty("translation_source", None)
-        text = self.t(source, **values)
-        self.status.setText(text)
+        self._status_pinned = pinned
+        self._sync_status()
         if (
             notify and hasattr(self, "toast")
             and (not self.focus_mode or notify_in_focus)
@@ -4745,7 +4827,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "settings_back_button"):
             back_source = "返回书架" if self._pre_settings_page is self.shelf else "返回阅读"
             self.settings_back_button.setText(self.t(back_source))
-        self.set_status(self.status_source[0], notify=False, **self.status_source[1])
+        self._sync_status()
         if hasattr(self, "toast") and not self.toast.isHidden():
             toast_state = self._toast_status_source
             if toast_state is None:
@@ -4928,10 +5010,10 @@ class MainWindow(QMainWindow):
         self.visibility_shortcut.setKey(QKeySequence(settings.hotkey))
         self.emergency_shortcut.setKey(QKeySequence(settings.emergency_key))
         self._sync_escape_shortcut()
-        self.root_layout.setContentsMargins(*((0, 0, 0, 0) if self.focus_mode else (12, 6, 12, 6)))
-        self.root_layout.setSpacing(0 if self.focus_mode else 8)
-        self.body_layout.setSpacing(0 if self.focus_mode else 16)
-        self.reading_layout.setSpacing(0 if self.focus_mode else 4)
+        self.root_layout.setContentsMargins(*((0, 0, 0, 0) if self.focus_mode else (12, 4, 12, 10)))
+        self.root_layout.setSpacing(0 if self.focus_mode else 6)
+        self.body_layout.setSpacing(0 if self.focus_mode else 12)
+        self.reading_layout.setSpacing(0 if self.focus_mode else 1)
         self._retranslate()
         if was_visible:
             self.show()
@@ -4977,40 +5059,23 @@ class MainWindow(QMainWindow):
             button.setToolTip(label)
             button.setAccessibleName(label)
 
-        full_page_label = self.page_label.property("full_text") or self.page_label.text()
-        compact_page_label = self.page_label.property("compact_text") or "Pg"
-        self.page_label.setText(full_page_label)
-        self.page_label.setToolTip(full_page_label)
-        navigation_widgets = (
-            self.page_label,
-            self.jump_back_label,
-            self.jump_back_slot,
-            self.previous_chapter,
-            self.previous,
-            self.next,
-            self.next_chapter,
-            self.jump_forward_slot,
-            self.jump_forward_label,
-            self.footer_book_progress,
-        )
-        visible_widgets = [widget for widget in navigation_widgets if not widget.isHidden()]
-        content_width = 0
-        for widget in visible_widgets:
-            width = widget.sizeHint().width()
-            if isinstance(widget, _JumpTargetLabel):
-                width = min(width, widget.maximumWidth())
-            content_width += width
-        margins = self.reader_navigation_layout.contentsMargins()
-        spacing_count = len(visible_widgets) + 1  # Include the two stretch items.
-        full_width = (
-            content_width
-            + spacing_count * self.reader_navigation_layout.spacing()
-            + margins.left()
-            + margins.right()
-        )
-        compact = self.reader_navigation.width() < full_width
-        if compact:
-            self.page_label.setText(compact_page_label)
+        width = self.reader_navigation.width()
+        navigation = self.reader_navigation_layout
+        stacked = width < 310
+        if stacked != self._stacked_footer:
+            source, target = (navigation, self.footer_meta) if stacked else (self.footer_meta, navigation)
+            source.removeWidget(self.page_label)
+            source.removeWidget(self.footer_book_progress)
+            target.insertWidget(0, self.page_label)
+            target.addWidget(self.footer_book_progress)
+            self.reader_navigation.setMinimumHeight(46 if stacked else 26)
+            self._stacked_footer = stacked
+
+        # The targets remain in the buttons' tooltips if their text cannot fit.
+        self.jump_back_label.setVisible(width >= 430 and not self.jump_back_button.isHidden())
+        self.jump_forward_label.setVisible(width >= 430 and not self.jump_forward_button.isHidden())
+        compact = width < 380
+        self.page_label.setText(self.page_label.property("compact_text" if compact else "full_text"))
         self.reader_navigation.setProperty("compact", compact)
 
     def _configure_hotkeys(self, *, capture_active=None):
@@ -5236,15 +5301,20 @@ class MainWindow(QMainWindow):
         try:
             saved = self.store.save()
         except OSError:
-            self.set_status("保存失败，请检查用户数据目录的权限和可用空间。")
-            return False
+            saved = False
         if saved is False:
-            self.set_status(self.store.save_error or "保存失败，请检查用户数据目录的权限和可用空间。", notify_in_focus=True)
+            self._save_failure = self.store.save_error or "保存失败，请检查用户数据目录的权限和可用空间。"
+            self.set_status(self._save_failure, notify_in_focus=True)
             return False
+        if self._save_failure or self.store.warning:
+            self._save_failure = ""
+            self._sync_status()
         return True
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "grip"):
+            self.grip.move(self.width() - self.grip.width() - 3, self.height() - self.grip.height() - 3)
         if hasattr(self, "save_timer"):
             self.schedule_save()
         if hasattr(self, "sidebar"):
@@ -5445,12 +5515,7 @@ class MainWindow(QMainWindow):
             return
         self._drag_hover_active = active
         self._apply_window_style()
-        if active:
-            will_open = self.book is None and self.main_pages.currentWidget() is self.reader_page
-            prompt = "松开鼠标添加并打开书籍。" if will_open else "松开鼠标添加到书架。"
-            self.status.setText(self.t(prompt))
-        else:
-            self.status.setText(self.t(self.status_source[0], **self.status_source[1]))
+        self._sync_status()
 
     def dragEnterEvent(self, event):
         if self.focus_mode or self.loading or self.closed or self.store.read_only or not event.mimeData().hasUrls():
@@ -5500,6 +5565,8 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched, event):
         event_type = event.type()
+        if event_type == QEvent.Type.Resize and watched is self.reader_navigation:
+            self._sync_reader_navigation_labels()
         if event_type == QEvent.Type.ApplicationDeactivate or (event_type == QEvent.Type.WindowDeactivate and watched is self):
             self._hide_term_hover()
             self._set_focus_adjust_active(False)

@@ -38,6 +38,7 @@ Thumbs.db
 !/tests/test_shelf_changes.py
 !/tests/test_stability.py
 !/tests/test_epub_compatibility.py
+!/tests/test_ui_layout.py
 /QuietReader_*.md
 /docs/anyreader-verification.md
 /docs/decisions/

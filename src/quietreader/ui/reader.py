@@ -543,9 +543,9 @@ class PageView(QWidget):
         pad = self.settings.padding
         page_top = self.page * self.page_height
         if self._reflow_anchor_marker_rects:
-            paper = QColor(palette.get("paper", "#ffffff"))
-            marker_color = QColor("#9e2a2b" if paper.lightness() >= 128 else "#ffd166")
-            marker_width = max(2.2, round(self.settings.font_size * 0.12, 1))
+            marker_color = QColor(palette["ink"] if palette.get("custom_background") else palette["accent"])
+            marker_color.setAlpha(160)
+            marker_width = max(1.3, round(self.settings.font_size * 0.075, 1))
             painter.save()
             painter.setPen(QPen(marker_color, marker_width, Qt.PenStyle.SolidLine))
             for rect in self._reflow_anchor_marker_rects:
@@ -757,18 +757,6 @@ class PageView(QWidget):
             c["ink"] = self.settings.text_color
         painter.setPen(QColor(c["ink"]))
         if not self.text:
-            if self.focus_mode:
-                return
-            box = QRectF(self.rect()).adjusted(25, 10, -25, -10)
-            painter.setFont(QFont("Microsoft YaHei", 11))
-            painter.setPen(QColor(c["muted"]))
-            painter.drawText(box.adjusted(0, 0, 0, -130), Qt.AlignmentFlag.AlignCenter, tr("一 段 留 给 自 己 的 时 间", self.settings.language))
-            painter.setFont(QFont("Microsoft YaHei", 23))
-            painter.setPen(QColor(c["ink"]))
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, tr("把喧闹\n留在书页之外。", self.settings.language))
-            painter.setFont(QFont("Microsoft YaHei", 10))
-            painter.setPen(QColor(c["muted"]))
-            painter.drawText(box.adjusted(0, 160, 0, 0), Qt.AlignmentFlag.AlignCenter, tr("添加一本 TXT、EPUB 或 PDF\n文件与进度，只保存在这台电脑。", self.settings.language))
             return
         pad = self.settings.padding
         painter.setClipRect(QRectF(pad, pad, max(1, self.width() - 2 * pad), self.page_height))
