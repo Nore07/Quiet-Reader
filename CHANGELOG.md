@@ -1,5 +1,96 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.1.1] — 2026-12-17
+
+### 简体中文
+
+修复部分 EPUB 因章节中个别标签格式异常而整本无法打开的问题。
+
+- 兼容没有填写 `alt` 值的图片和带有空 `font-size:` 属性的行内文字。保留插图顺序、加粗、链接和章节定位。
+- 优先读取原始内容。仅在遇到特定解析错误时，在内存中处理相关标签并重新校验一次。原书文件保持不变。其他无法解析的章节仍会报错。
+
+沿用 1.1.0 的 SQLite 书库格式，无需再次迁移。旧 JSON 书库仍会在首次启动时自动迁移。升级前请完全退出程序并备份整个数据目录。两个 Windows x64 软件包均未签名。
+
+### English
+
+Fixed an issue where a malformed tag in one chapter could prevent an entire EPUB from opening.
+
+- The reader now handles images with a missing `alt` value and inline text with a stray empty `font-size:` attribute. It preserves image order, bold text, links and reading locations.
+- The original markup is parsed first. For specific errors, QuietReader adjusts the affected tags in memory and validates the result once more. Book files stay unchanged. Other invalid chapters still produce an error.
+
+The 1.1.0 SQLite format is unchanged. Older JSON libraries still migrate on first launch. Quit the reader and back up the entire data directory before upgrading. Both Windows x64 packages are unsigned.
+
+### SHA-256
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.1.1-Windows-x64.zip` | `330e90f1e980bab2d0bea44996028994611869f5d6613dbdfd3e6069199db3bb` |
+| `QuietReader-Setup-1.1.1-x64.exe` | `dd3f071d9541a39c1fe3b24c3cbbd56eecef28b66a7adec56843847133a33da3` |
+
+## [1.1.0] — 2026-12-17
+
+### 简体中文
+
+QuietReader 1.1.0 将本地书库迁入 SQLite。书籍文件继续保存在原书架目录。
+
+- 首次打开旧书库时，自动迁移书籍记录、阅读进度、书签和笔记、词条及别名、阅读历史和设置。程序会重新打开临时数据库核对内容，通过后才启用新库。旧 JSON 会保留。
+- 进度和标注变更在同一事务中保存。保存进度时跳过未变化的词条。数据库快照保存在 `quietreader.backup.sqlite3`，快照可能稍早于主库。
+- 迁移时发现无法匹配的词条文件、数据被占用或来源发生变化，会停止写入并提示重试。主库损坏或丢失时，有可用的数据库备份就只读打开备份。
+- 迁移旧目录或搬动便携书库时沿用原书籍 ID，同名书籍可保留各自的进度和标注。「配置 → 数据与存储」显示数据库路径和迁移状态。
+
+升级前请完全退出程序并备份整个 `data` 或自定义数据目录。安装版可原地升级。便携版请解压到新目录，在首次启动前复制完整的旧 `data`。新记录只写入 SQLite，请勿再用旧版本打开同一目录。两个 Windows x64 软件包均未签名。
+
+### English
+
+QuietReader 1.1.0 moves the local library to SQLite. Book files stay in the bookshelf folder.
+
+- The first launch migrates book records, positions, bookmarks and notes, terms and aliases, navigation history and preferences. QuietReader reopens the temporary database and checks its contents before switching over. Original JSON files are retained.
+- Changes to progress and annotations commit in one transaction. Progress saves skip unchanged term notes. The snapshot in `quietreader.backup.sqlite3` may lag behind the live database.
+- If source files change during conversion, are locked or cannot be matched, the reader stops writing and prompts you to retry. A usable database backup opens read-only if the live database is missing or damaged.
+- Relocating a library keeps book IDs and their associated progress and notes. Configuration → Data & storage shows the database path and migration status.
+
+Quit completely and back up the entire `data` folder or custom directory before upgrading. Setup can upgrade in place. For portable upgrades, extract to a new folder and copy the complete old `data` directory before the first launch. New changes go to SQLite only. Do not open the upgraded directory with an older version. Both Windows x64 packages are unsigned.
+
+### SHA-256
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.1.0-Windows-x64.zip` | `650db50d3b7207732cf9ac05c188741e17ebf77343a33e8204294f4749eeb957` |
+| `QuietReader-Setup-1.1.0-x64.exe` | `60c284c39c4eeb52b2d0e9448f58a5b448453a6af257c3a6a8eba4b441fd7d4e` |
+
+## [1.0.1] — 2026-12-16
+
+### 简体中文
+
+QuietReader 1.0.1 是 Windows x64 稳定性维护版，重点修复书架变更、数据保存和同时启动时的问题。
+
+- 新增书籍使用独立 ID 和内容摘要，**同名异书不再共用书签和词条**。移动书籍、重命名或删除分类时，保存失败会尝试回滚，启动时会检查未完成的操作。
+- **书架可保留超过 500 本书**。主状态和词条文件分别在写入前检查 16 MiB 上限。进度保存会跳过未变化的词条，清空从备份恢复的词条后也能正确保存。
+- 调整字号或窗口大小后，**当前阅读位置保持可见**。修复了专注模式 0% 背景接近不透明、EPUB 长章节标识导致书签丢失，以及复制数据目录后前进和后退历史失效的问题。
+- **批量导入可在后台运行并随时取消**。复制前检查文件大小和磁盘空间。第二次启动会把本地书籍转交给已有窗口，并等待确认。补齐源码版的 PDF 依赖，缺少 PDF 组件时仍可阅读 TXT 和 EPUB。
+- 「配置 → 数据与存储」增加备份说明和**「复制诊断摘要」**，摘要不包含路径、书名、书签内容或词条正文。
+
+升级前请完全退出阅读器并备份整个 `data` 或自定义数据目录。安装版可从 1.0.0 原地升级。便携版请解压到新文件夹，再复制原数据目录。旧版已从列表中移除的书籍副本需手动重新添加。请勿用旧版覆盖已由新版写入的数据。两个软件包均未签名。
+
+### English
+
+QuietReader 1.0.1 is a Windows x64 maintenance release focused on reliable library updates, saves and startup.
+
+- New imports receive a persistent ID and a content hash. Different books with the same filename keep separate annotations. Failed library changes can roll back, and startup checks for interrupted operations.
+- The state and term-note files each have a 16 MiB limit checked before writing. The catalog keeps books beyond the first 500. Saving progress skips unchanged notes, and clearing notes restored from a backup now persists.
+- Fixed position drift after reflow, near-opaque backgrounds at 0% opacity in Focus mode, lost bookmarks for long EPUB section IDs, and broken Back and Forward history after copying a library.
+- Batch imports run in the background and can be cancelled. Copies check file size and available space. A second launch waits for the running reader to acknowledge local book requests. Source installs include PDF support. TXT and EPUB remain available if the PDF component is missing.
+- Configuration → Data & storage now explains backups. Copy diagnostics omits paths, book titles, bookmark contents and term notes.
+
+Quit the reader and back up the entire `data` folder or custom data directory before upgrading. Setup supports in-place upgrades from 1.0.0. For the portable package, extract to a new directory and copy the old data folder. Re-add any copies that disappeared from the old catalog. Avoid writing to upgraded data with older versions. Both packages are unsigned.
+
+#### Windows x64 软件包与校验 / Packages and checksums
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.0.1-Windows-x64.zip` | `dfa93ffd6551d2f21a91883dc1b745782a84a2f9b400685265803a68c2cc13fe` |
+| `QuietReader-Setup-1.0.1-x64.exe` | `bb0c89f2eb9641e5bc65040ca4f5600e9ccc9bf84739212cc1ae97814728dcf3` |
+
 ## [1.0.0] — 2026-12-02
 
 ### 简体中文

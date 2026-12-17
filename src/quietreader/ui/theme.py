@@ -22,7 +22,8 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     c = palette
     paper_r, paper_g, paper_b = _hex_to_rgb(c["paper"])
     rgb = f"{paper_r},{paper_g},{paper_b}"
-    alpha_percent = alpha * 100 / 255
+    # Qt treats sub-one alpha percentages as fractions a second time.
+    surface_alpha = f'{alpha / 255:.8f}' if alpha <= 1 else str(round(alpha))
     elevated = c.get("elevated", c["paper"])
     ink_secondary = c.get("ink_secondary", c["ink"])
     line_strong = c.get("line_strong", c["line"])
@@ -76,7 +77,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     return f"""
     QWidget {{ color: {c['ink']}; font-family: {UI_FONT_STACK}; font-size: 13px; }}
     QMainWindow {{ background: transparent; }}
-    #surface {{ background: rgba({rgb},{alpha_percent:.3f}%); {surface_frame} }}
+    #surface {{ background: rgba({rgb},{surface_alpha}); {surface_frame} }}
 
     /* Unified single-row top bar */
     QWidget#titleBar {{ background: transparent; border-bottom: 1px solid {c['line']}; }}

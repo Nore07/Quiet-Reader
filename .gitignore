@@ -29,7 +29,15 @@ Thumbs.db
 # Local development material (kept in this checkout, not part of the public app)
 /.agents/
 /AGENTS.md
-/tests/
+/tests/*
+!/tests/test_runtime.py
+!/tests/test_activation.py
+!/tests/test_persistence.py
+!/tests/test_sqlite.py
+!/tests/test_migration.py
+!/tests/test_shelf_changes.py
+!/tests/test_stability.py
+!/tests/test_epub_compatibility.py
 /QuietReader_*.md
 /docs/anyreader-verification.md
 /docs/decisions/
@@ -42,6 +50,13 @@ Thumbs.db
 /scripts/packaged_smoke.py
 /scripts/validate-codex-skills.mjs
 /data/
+quietreader.sqlite3
+quietreader.sqlite3-*
+quietreader.backup.sqlite3
+quietreader.backup.sqlite3-*
+.quietreader-sqlite-*/
+.quietreader-backup-*/
+.quietreader-migration-*/
 
 # Local output
 *.log

@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import qVersion, QEvent, QRect, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QBoxLayout, QColorDialog, QFontComboBox, QFrame, QGridLayout,
+    QApplication, QAbstractButton, QBoxLayout, QColorDialog, QFontComboBox, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedLayout,
     QVBoxLayout, QWidget,
 )
@@ -227,7 +227,7 @@ class SettingsPage(QWidget):
         self.rail_brand = QLabel("QuietReader · 静读", self.rail)
         self.rail_brand.setObjectName("settingsRailFoot")
         self.rail_brand.setContentsMargins(8, 6, 8, 0)
-        self.rail_mode = QLabel("state.json", self.rail)
+        self.rail_mode = QLabel("SQLite", self.rail)
         self.rail_mode.setObjectName("settingsRailSub")
         self.rail_mode.setContentsMargins(8, 0, 8, 0)
         rail_layout.addWidget(self.rail_brand)
@@ -728,7 +728,7 @@ class SettingsPage(QWidget):
         self.storage_file_value.setWordWrap(True)
         self.storage_file_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         self.storage_file_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._add_card_row(c_layout, "配置文件", "", self.storage_file_value, stacked=True, add_divider_before=True)
+        self._add_card_row(c_layout, "书库数据库", "", self.storage_file_value, stacked=True, add_divider_before=True)
 
         self.storage_books_value = QLabel("", card)
         self.storage_books_value.setObjectName("popoverValue")
@@ -738,9 +738,29 @@ class SettingsPage(QWidget):
         self.storage_mode_value.setObjectName("settingsRowSub")
         self.storage_mode_value.setWordWrap(True)
         self._add_card_row(c_layout, "运行模式", "", self.storage_mode_value, stacked=True, add_divider_before=True)
+        self.diagnostics_button = self._tr_button("复制诊断摘要", self._copy_diagnostics, "settingsBtn")
+        self._add_card_row(
+            c_layout, "备份与隐私",
+            "退出后请备份整个数据目录，包括 SQLite 数据库和书籍文件。数据库、备份和迁移前的 JSON 均未加密，反馈问题时仅分享诊断摘要。",
+            self.diagnostics_button, stacked=True, add_divider_before=True,
+        )
 
         layout.addWidget(card)
         layout.addStretch(1)
+
+    def _copy_diagnostics(self):
+        # An allowlist keeps paths, titles, file hashes, notes and raw errors private.
+        state = self.store.state
+        summary = [
+            f"QuietReader {__version__}", f"Qt {qVersion()}", "storage=SQLite",
+            f"books={len(state['books'])}",
+            f"bookmarks={sum(map(len, state['bookmarks'].values()))}",
+            f"term_notes={sum(map(len, state['term_notes'].values()))}",
+            f"read_only={self.store.read_only}",
+            f"notes_read_only={self.store.term_notes_read_only}",
+        ]
+        QApplication.clipboard().setText("\n".join(summary))
+        self.notice_requested.emit("已复制诊断摘要，不含书名、路径和笔记。")
 
     def _build_about_section(self):
         _, _, title, description = _SECTION_SPECS[5]
@@ -1114,10 +1134,10 @@ class SettingsPage(QWidget):
         self.storage_file_value.setText(str(self.store.path))
         count = len(self.store.state.get("books", []))
         self.storage_books_value.setText(tr("共 {count} 本", self.language, count=count))
-        mode_text = (
-            tr("只读保护模式（数据来自不支持的版本）", self.language)
-            if self.store.read_only
-            else tr("离线便携模式 · 书籍与进度仅保存在本机", self.language)
-        )
+        if self.store.warning:
+            mode_text = tr(self.store.warning, self.language)
+        elif self.store.migrated:
+            mode_text = tr("旧版书库已迁移到 SQLite，原 JSON 文件已保留。", self.language)
+        else:
+            mode_text = tr("离线便携模式 · 书籍与进度仅保存在本机", self.language)
         self.storage_mode_value.setText(mode_text)
-        self.rail_mode.setText(self.store.path.name)

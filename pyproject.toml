@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quietreader"
-version = "1.0.0"
+version = "1.1.1"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -22,7 +22,12 @@ classifiers = [
     "Topic :: Multimedia :: Graphics :: Viewers",
     "Topic :: Text Processing :: General",
 ]
-dependencies = ["PySide6-Essentials>=6.8,<6.13", "PySide6-Addons>=6.8,<6.13", "charset-normalizer>=3.4,<4", "defusedxml>=0.7.1,<1"]
+dependencies = [
+    "PySide6-Essentials>=6.12,<6.13",
+    "PySide6-Pdf>=6.12.0.140,<6.13",
+    "charset-normalizer>=3.4,<4",
+    "defusedxml>=0.7.1,<1",
+]
 
 [project.urls]
 Homepage = "https://github.com/Nore07/Quiet-Reader"
@@ -37,3 +42,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 quietreader = ["assets/*.png", "assets/*.svg"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

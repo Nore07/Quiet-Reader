@@ -1,21 +1,27 @@
 """Bounded local imports. No extraction, script execution or network access."""
 
+from __future__ import annotations
+
 import math
 import posixpath
 import re
 import unicodedata
 import zipfile
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from html.entities import name2codepoint as _HTML_NAMED_ENTITIES
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
+from xml.parsers.expat import errors as xml_errors
 
 from charset_normalizer import from_bytes
 from defusedxml import ElementTree as ET
 from PySide6.QtCore import QBuffer, QEventLoop, QIODevice, QSize, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtPdf import QPdfDocument
+try:
+    from PySide6.QtPdf import QPdfDocument
+except ImportError:
+    QPdfDocument = None
 
 from quietreader.domain.models import Book, EPUBFormatRange, EPUBLink, NavigationEntry, Section
 
@@ -773,7 +779,27 @@ def _validate_image_payload(payload):
 
 _XML_PREDEFINED_ENTITIES = frozenset({"amp", "lt", "gt", "quot", "apos"})
 _XML_DECLARATION_ENCODING = re.compile(rb'^\s*<\?xml\b[^?>]{0,256}\bencoding\s*=\s*["\']([A-Za-z0-9._-]+)["\']')
-_XHTML_SCAN_START = re.compile(r"<!--|<!\[CDATA\[|<\?|<!DOCTYPE\b|&([A-Za-z][A-Za-z0-9]{0,31});")
+_XML_LITERAL_START = re.compile(r"<!--|<!\[CDATA\[|<\?|<!DOCTYPE\b")
+_HTML_ENTITY = re.compile(r"&([A-Za-z][A-Za-z0-9]{0,31});")
+_INVALID_TOKEN = xml_errors.codes[xml_errors.XML_ERROR_INVALID_TOKEN]
+_UNDEFINED_ENTITY = xml_errors.codes[xml_errors.XML_ERROR_UNDEFINED_ENTITY]
+# Only complete start tags qualify. A quoted attribute may contain '>', and a
+# literal '<' cannot occur inside an XML attribute. Never cross into another tag.
+_XHTML_START_TAG = re.compile(
+    r"""<(?:[a-zA-Z_][\w.-]*:)?(?P<tag>img|b|strong|i|em|span)(?=\s)"""
+    r"""(?:[^'"<>]++|"[^"<]*"|'[^'<]*')*+>"""
+)
+# Consume quoted values as whole tokens before looking for bare attributes.
+_XHTML_ATTRIBUTE = re.compile(
+    r"""
+    "[^"]*" | '[^']*' |
+    (?<=\s) (?:
+        (?P<alt>alt) (?= \s* /?> | \s+ [\w:.-]+ \s* = )
+      | (?P<empty_size>font-size: \s* = \s* (?:"" | '')) (?=[\s/>])
+    )
+    """,
+    re.VERBOSE,
+)
 
 
 def _decode_xml_bytes(payload: bytes) -> str:
@@ -811,27 +837,42 @@ def _find_doctype_end(text: str, start: int) -> int:
     return -1
 
 
-def _replace_html_named_entities(text: str) -> str:
-    """Single-pass O(n) replacement of standard HTML named entities outside XML constructs."""
+def _repair_xhtml_tag(tag: re.Match) -> str:
+    image = tag["tag"] == "img"
+
+    def attribute(token):
+        if image and token["alt"]:
+            return 'alt=""'
+        if not image and token["empty_size"]:
+            return ""
+        return token[0]
+
+    return _XHTML_ATTRIBUTE.sub(attribute, tag[0])
+
+
+def _repair_epub_markup(text: str, *, xhtml: bool) -> str:
+    """Retry known conversion defects without changing XML literal sections."""
+    def entity(match):
+        name = match[1]
+        codepoint = _HTML_NAMED_ENTITIES.get(name)
+        if name in _XML_PREDEFINED_ENTITIES or codepoint is None:
+            return match[0]
+        return f"&#{codepoint};"
+
+    def repair(fragment):
+        fragment = _HTML_ENTITY.sub(entity, fragment)
+        return _XHTML_START_TAG.sub(_repair_xhtml_tag, fragment) if xhtml else fragment
+
     parts: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
-        match = _XHTML_SCAN_START.search(text, pos)
+        match = _XML_LITERAL_START.search(text, pos)
         if match is None:
-            parts.append(text[pos:])
+            parts.append(repair(text[pos:]))
             break
         start, end = match.span()
-        parts.append(text[pos:start])
-        name = match.group(1)
-        if name is not None:
-            if name in _XML_PREDEFINED_ENTITIES:
-                parts.append(match.group(0))
-            else:
-                codepoint = _HTML_NAMED_ENTITIES.get(name)
-                parts.append(f"&#{codepoint};" if codepoint is not None else match.group(0))
-            pos = end
-            continue
+        parts.append(repair(text[pos:start]))
         token = match.group(0)
         if token == "<!--":
             close = text.find("-->", end)
@@ -861,15 +902,15 @@ def _replace_html_named_entities(text: str) -> str:
     return "".join(parts)
 
 
-def _parse_epub_xml(payload: bytes):
-    """Parse EPUB XML/XHTML safely while tolerating standard HTML named entities."""
+def _parse_epub_xml(payload: bytes, *, xhtml=False):
+    """Prefer the original bytes. Retry at most once with the same XML parser."""
     try:
         return ET.fromstring(payload)
     except ET.ParseError as error:
-        if "undefined entity" not in str(error).lower():
+        if error.code != _UNDEFINED_ENTITY and not (xhtml and error.code == _INVALID_TOKEN):
             raise
         decoded = _decode_xml_bytes(payload)
-        rewritten = _replace_html_named_entities(decoded)
+        rewritten = _repair_epub_markup(decoded, xhtml=xhtml)
         if rewritten == decoded:
             raise
         return ET.fromstring(rewritten)
@@ -988,7 +1029,7 @@ def _load_epub(path: Path) -> tuple[str, str, list[Section]]:
                 is_ncx = media_type == "application/x-dtbncx+xml"
                 if "nav" in item.get("properties", "").split() or is_ncx:
                     nav_path = _zip_path(base, item["href"])
-                    nav = _parse_epub_xml(archive.read(nav_path))
+                    nav = _parse_epub_xml(archive.read(nav_path), xhtml=not is_ncx)
                     parsed = _parse_ncx_navigation(nav, nav_path) if is_ncx else _parse_epub3_navigation(nav, nav_path)
                     pending = list(entry for entries in parsed.values() for entry in entries)
                     nav_count = 0
@@ -1011,7 +1052,7 @@ def _load_epub(path: Path) -> tuple[str, str, list[Section]]:
                     raise ImportError("EPUB 的阅读顺序包含不支持的内容类型。")
                 item_path = _zip_path(base, item["href"])
                 # XML decoding respects the document's declared encoding and rejects custom entities.
-                element = _parse_epub_xml(archive.read(item_path))
+                element = _parse_epub_xml(archive.read(item_path), xhtml=True)
                 # Strip XML namespaces before the text-only HTML parser sees tags.
                 for node in element.iter():
                     node.tag = _tag(node)
@@ -1184,6 +1225,8 @@ def _render_pdf_page(document: QPdfDocument, page_index: int) -> bytes:
 
 
 def _load_pdf(path: Path) -> tuple[str, str, list[Section], list[NavigationEntry], dict[str, str]]:
+    if QPdfDocument is None:
+        raise ImportError("PDF 组件不可用，请重新安装阅读器或补装匹配的 PySide6-Pdf。")
     document = QPdfDocument()
     try:
         error = document.load(str(path))
@@ -1270,12 +1313,14 @@ def load_book(file: str | Path, encoding="auto") -> Book:
             if len(data) > MAX_FILE:
                 raise ImportError("文件超过 64 MiB，当前版本暂不支持。")
             text, detected = decode_text(data, encoding)
-            return Book(book_id, str(path), path.stem, sections=_parse_validated_txt(text), encoding=detected)
+            return Book(book_id, str(path), path.stem, sections=_parse_validated_txt(text), encoding=detected, digest=sha256(data).hexdigest())
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
         if path.suffix.lower() == ".pdf":
             title, author, sections, page_list, metadata = _load_pdf(path)
-            return Book(book_id, str(path), title, author, sections, "PDF", page_list=page_list, **metadata)
+            return Book(book_id, str(path), title, author, sections, "PDF", page_list=page_list, digest=digest, **metadata)
         title, author, sections, navigation, metadata = _load_epub(path)
-        return Book(book_id, str(path), title, author, sections, "EPUB", navigation["toc"], navigation["page_list"], navigation["landmarks"], **metadata)
+        return Book(book_id, str(path), title, author, sections, "EPUB", navigation["toc"], navigation["page_list"], navigation["landmarks"], digest=digest, **metadata)
     except ImportError:
         raise
     except (OSError, ValueError):

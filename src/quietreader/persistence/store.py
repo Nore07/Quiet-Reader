@@ -1,21 +1,19 @@
 from copy import deepcopy
-import json
-import os
 from pathlib import Path
-import shutil
+import sqlite3
+from time import monotonic
 
 from quietreader.domain.models import Settings
+from quietreader.library.change import recover_shelf
+from quietreader.persistence import database, legacy
 
 VERSION = 1
-TERM_NOTES_VERSION = 2
 MAX_BOOKMARKS = 200
 MAX_BOOKMARK_NOTE = 1000
 MAX_TERM_NOTES = 500
 MAX_TERM_TEXT = 60
 MAX_TERM_NOTE = 1000
-MAX_TERM_NOTES_BYTES = 16 * 1024 * 1024
-MAX_TERM_NOTES_BYTES_MIB = MAX_TERM_NOTES_BYTES // (1024 * 1024)
-MAX_BOOK_RECORDS = 500
+MAX_BOOK_RECORDS = 500  # Per drop, never truncate the catalog.
 MAX_BOOK_TITLE_OVERRIDE = 200
 MAX_JUMP_HISTORY = 30
 MAX_JUMP_HISTORY_BOOKS = 100
@@ -66,182 +64,6 @@ def normalize_term_note(raw: str) -> str:
     return cleaned[:MAX_TERM_NOTE].strip()
 
 
-def _clean_books(raw):
-    clean = []
-    for book in raw[:MAX_BOOK_RECORDS]:
-        if not isinstance(book, dict) or not all(
-            isinstance(book.get(key), str) for key in ("id", "path", "title")
-        ):
-            continue
-        row = dict(book)
-        override = row.get("title_override")
-        if isinstance(override, str) and len(override) <= MAX_BOOK_TITLE_OVERRIDE:
-            override = " ".join(override.split())
-            if override:
-                row["title_override"] = override
-            else:
-                row.pop("title_override", None)
-        else:
-            row.pop("title_override", None)
-        clean.append(row)
-    return clean
-
-
-def _clean_bookmarks(raw):
-    if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    remaining = MAX_BOOKMARKS
-    for book_id, records in raw.items():
-        if remaining <= 0:
-            break
-        if not isinstance(book_id, str) or not book_id or len(book_id) > 100 or not isinstance(records, list):
-            continue
-        rows = []
-        for record in records:
-            if remaining <= 0:
-                break
-            if not isinstance(record, dict):
-                continue
-            section_id = record.get("section_id")
-            offset = record.get("offset")
-            label = record.get("label")
-            note = record.get("note", "")
-            created = record.get("created", "")
-            if (
-                not isinstance(section_id, str) or not section_id or len(section_id) > 200
-                or type(offset) is not int or not 0 <= offset <= 100_000_000
-                or not isinstance(label, str) or not label
-                or not isinstance(note, str) or not isinstance(created, str)
-            ):
-                continue
-            rows.append({
-                "section_id": section_id,
-                "offset": offset,
-                "label": label[:160],
-                "note": note[:MAX_BOOKMARK_NOTE],
-                "created": created[:40],
-            })
-            remaining -= 1
-        if rows:
-            clean[book_id] = rows
-    return clean
-
-
-def _clean_jump_history(raw):
-    if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    recent_books = list(raw.items())[-MAX_JUMP_HISTORY_BOOKS:]
-    for book_id, records in recent_books:
-        if not isinstance(book_id, str) or not book_id or len(book_id) > 100 or not isinstance(records, list):
-            continue
-        rows = []
-        for record in records[-MAX_JUMP_HISTORY:]:
-            if not isinstance(record, dict):
-                continue
-            section_id = record.get("section_id")
-            offset = record.get("offset")
-            if (
-                not isinstance(section_id, str) or not section_id or len(section_id) > 200
-                or type(offset) is not int or not 0 <= offset <= 100_000_000
-            ):
-                continue
-            rows.append({"section_id": section_id, "offset": offset})
-        if rows:
-            clean[book_id] = rows
-    return clean
-
-
-def _clean_term_notes(raw):
-    if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    for book_id, records in raw.items():
-        if (
-            not isinstance(book_id, str)
-            or not book_id
-            or "\x00" in book_id
-            or len(book_id) > 100
-            or not isinstance(records, list)
-        ):
-            continue
-        rows = []
-        raw_aliases_by_row = []
-        seen_primary = set()
-        for record in records:
-            if len(rows) >= MAX_TERM_NOTES:
-                break
-            if not isinstance(record, dict):
-                continue
-            raw_term = record.get("term")
-            raw_note = record.get("note")
-            created = record.get("created", "")
-            if (
-                not isinstance(raw_term, str)
-                or not isinstance(raw_note, str)
-                or not isinstance(created, str)
-            ):
-                continue
-            term = normalize_term_text(raw_term)
-            note = normalize_term_note(raw_note)
-            if not term or not note:
-                continue
-            key = term.casefold()
-            if key in seen_primary:
-                continue
-            seen_primary.add(key)
-            rows.append({
-                "term": term,
-                "note": note,
-                "created": created.replace("\x00", "")[:40],
-                "aliases": [],
-            })
-            raw_aliases_by_row.append(record.get("aliases", []))
-        reserved_names = set(seen_primary)
-        seen_aliases = set()
-        for row, raw_aliases in zip(rows, raw_aliases_by_row):
-            aliases = []
-            for alias in normalize_term_aliases(raw_aliases, primary=row["term"]):
-                key = alias.casefold()
-                if key in reserved_names or key in seen_aliases:
-                    continue
-                seen_aliases.add(key)
-                aliases.append(alias)
-            row["aliases"] = aliases
-        if rows:
-            clean[book_id] = rows
-    return clean
-
-
-def _merge_term_notes(primary: dict, fallback: dict) -> dict:
-    merged = _clean_term_notes(primary)
-    for book_id, rows in _clean_term_notes(fallback).items():
-        target = merged.setdefault(book_id, [])
-        seen = {
-            name.casefold()
-            for item in target
-            for name in term_name_variants(item)
-        }
-        for row in rows:
-            if len(target) >= MAX_TERM_NOTES:
-                break
-            names = term_name_variants(row)
-            keys = {name.casefold() for name in names}
-            if keys & seen:
-                continue
-            seen.update(keys)
-            target.append(dict(row))
-    return merged
-
-
-def _term_notes_payload_size(raw: dict) -> int:
-    payload = {"version": TERM_NOTES_VERSION, "term_notes": _clean_term_notes(raw)}
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
-    newline_extra = max(0, len(os.linesep.encode("ascii")) - 1) * serialized.count("\n")
-    return len(serialized.encode("utf-8")) + newline_extra
-
-
 def initial_state():
     return {
         "version": VERSION,
@@ -260,158 +82,178 @@ def initial_state():
     }
 
 
+_READ_ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError)
+
+_MIGRATION_ERROR = "旧版数据未能完整迁移，原文件已保留。本次只读，请检查文件和剩余空间后重启。"
+_BUSY = "数据库暂时无法访问。本次只读，请关闭占用它的程序后重启。"
+_INVALID_DB = "数据库无法读取。本次只读，请备份整个数据目录后检查数据库。"
+_BACKUP_MODE = "主数据库不可用，正在只读查看数据库备份。请先备份整个数据目录。"
+_UNSUPPORTED = "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。"
+_CHANGED = "书库已被其他程序更改。为保护数据，已停止写入，请重启阅读器。"
+
+
+def _same(key, before, after):
+    if key in ("jump_history", "forward_history") and list(before) != list(after):
+        return False
+    return before == after
+
+
+def _snapshot(state, saved):
+    # Reuse immutable groups for unchanged data, especially large collections of
+    # notes. A failed write never advances this independent committed snapshot.
+    result = {}
+    for name, value in state.items():
+        if name in saved and _same(name, saved[name], value):
+            result[name] = saved[name]
+        elif name == "term_notes":
+            result[name] = {k: [legacy.term(r) for r in rows] for k, rows in value.items() if rows}
+        elif name == "bookmarks":
+            result[name] = {}
+            for key, rows in value.items():
+                items = []
+                for row in rows:
+                    if not isinstance(row, dict) or type(row.get("offset")) is not int or row["offset"] < 0:
+                        continue
+                    item = legacy.bookmark(row)
+                    if len(item["note"]) > MAX_BOOKMARK_NOTE and item not in saved[name].get(key, []):
+                        item["note"] = item["note"][:MAX_BOOKMARK_NOTE]
+                    items.append(item)
+                if items:
+                    result[name][key] = items
+        elif name in ("jump_history", "forward_history"):
+            result[name] = {key: deepcopy(rows) for key, rows in value.items() if rows}
+        else:
+            result[name] = deepcopy(value)
+    return result
+
+
 class StateStore:
-    """Single GUI-thread writer; unknown future versions are never overwritten."""
+    """Keep the UI model in memory and commit changed groups in a single transaction."""
+
     def __init__(self, directory: Path):
-        self.path = Path(directory) / "state.json"
-        self.backup = self.path.with_suffix(".backup.json")
-        self.term_notes_path = Path(directory) / "term_notes.json"
-        self.term_notes_backup = self.term_notes_path.with_suffix(".backup.json")
+        directory = Path(directory)
+        self.path = directory / database.FILENAME
+        self.backup = directory / database.BACKUP_NAME
         self.warning = ""
         self.read_only = False
         self.term_notes_warning = ""
         self.term_notes_read_only = False
+        self.save_error = ""
+        self.migrated = False
+        self.origin = ""
         self.state = initial_state()
-        self._load()
-
-    def _load_term_notes(self, legacy_term_notes: dict):
-        loaded = False
-        for path in (self.term_notes_path, self.term_notes_backup):
-            if not path.exists():
-                continue
-            try:
-                if path.stat().st_size > MAX_TERM_NOTES_BYTES:
-                    raise ValueError("term_notes too big")
-                value = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(value, dict):
-                    raise ValueError("invalid term_notes schema")
-                version = value.get("version", 0)
-                if type(version) is not int or version not in (0, 1, TERM_NOTES_VERSION):
-                    self.term_notes_read_only = True
-                    self.term_notes_warning = "词条标注数据来自不支持的版本。已保护原文件，本次不会保存词条更改。"
-                    if not self.warning:
-                        self.warning = self.term_notes_warning
-                    self.state["term_notes"] = legacy_term_notes
-                    return
-                raw_notes = value.get("term_notes", {})
-                if not isinstance(raw_notes, dict):
-                    raise ValueError("invalid term_notes mapping")
-                sidecar = _clean_term_notes(raw_notes)
-                self.state["term_notes"] = (
-                    _merge_term_notes(sidecar, legacy_term_notes) if legacy_term_notes else sidecar
-                )
-                if path == self.term_notes_backup:
-                    self.term_notes_warning = "上次保存的词条标注数据损坏，已从备份恢复。"
-                    if not self.warning:
-                        self.warning = self.term_notes_warning
-                    if self.term_notes_path.exists():
-                        self.term_notes_path.replace(self.term_notes_path.with_suffix(".damaged.json"))
-                loaded = True
-                break
-            except (OSError, ValueError, TypeError, RecursionError):
-                self.term_notes_warning = "词条标注数据无法读取，已保护原文件，本次不会保存词条更改。"
-        if not loaded:
-            if self.term_notes_path.exists():
-                self.term_notes_read_only = True
-                if not self.warning:
-                    self.warning = self.term_notes_warning
-            self.state["term_notes"] = legacy_term_notes
-
-    def _load(self):
-        legacy_term_notes = {}
-        loaded_state = False
-        for path in (self.path, self.backup):
-            if not path.exists():
-                continue
-            try:
-                if path.stat().st_size > 2 * 1024 * 1024:
-                    raise ValueError("state too big")
-                value = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(value, dict):
-                    raise ValueError("invalid schema")
-                version = value.get("version", 0)
-                if type(version) is not int or version not in (0, VERSION):
-                    self.read_only = True
-                    self.warning = "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。"
-                    return
-                books, positions = value.get("books", []), value.get("positions", {})
-                if not isinstance(books, list) or not isinstance(positions, dict):
-                    raise ValueError("invalid records")
-                clean = initial_state()
-                clean["settings"] = Settings.from_dict(value.get("settings")).to_dict()
-                clean["books"] = _clean_books(books)
-                clean["positions"] = {k: p for k, p in positions.items() if isinstance(k, str) and isinstance(p, dict) and isinstance(p.get("section_id"), str) and type(p.get("offset")) is int}
-                clean["bookmarks"] = _clean_bookmarks(value.get("bookmarks", {}))
-                clean["jump_history"] = _clean_jump_history(value.get("jump_history", {}))
-                clean["forward_history"] = _clean_jump_history(value.get("forward_history", {}))
-                legacy_term_notes = _clean_term_notes(value.get("term_notes", {}))
-                clean["last_book"] = value.get("last_book", "") if isinstance(value.get("last_book", ""), str) else ""
-                browse_dir = value.get("last_browse_dir", "")
-                if isinstance(browse_dir, str) and "\x00" not in browse_dir and len(browse_dir) <= 4096:
-                    clean["last_browse_dir"] = browse_dir
-                last_update_check = value.get("last_update_check")
-                if type(last_update_check) is int and last_update_check >= 0:
-                    clean["last_update_check"] = last_update_check
-                bounds = value.get("window")
-                if isinstance(bounds, list) and len(bounds) == 4 and all(type(v) is int and abs(v) < 100000 for v in bounds):
-                    clean["window"] = bounds
-                moyu_bounds = value.get("moyu_window")
-                if (
-                    isinstance(moyu_bounds, list) and len(moyu_bounds) == 4
-                    and all(type(v) is int and abs(v) < 100000 for v in moyu_bounds)
-                    and moyu_bounds[2] >= 180 and moyu_bounds[3] > 0
-                ):
-                    clean["moyu_window"] = moyu_bounds
-                self.state = clean
-                if path == self.backup:
-                    self.warning = "上次保存数据损坏，已从备份恢复。"
-                    # Keep damaged primary out of the backup rotation.
-                    self.path.replace(self.path.with_suffix(".damaged.json")) if self.path.exists() else None
-                loaded_state = True
-                break
-            except (OSError, ValueError, TypeError, RecursionError):
-                self.warning = "保存数据无法读取，已使用默认设置；原文件保留。"
-        if not loaded_state and self.path.exists():
-            self.read_only = True
-        self._load_term_notes(legacy_term_notes)
-
-    @staticmethod
-    def _atomic_write_json(path: Path, backup: Path, payload: dict):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix(".tmp")
-        with temp.open("w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, indent=2)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if path.exists():
-            backup_temp = backup.with_suffix(".tmp")
-            shutil.copy2(path, backup_temp)
-            os.replace(backup_temp, backup)
-        os.replace(temp, path)
-
-    @staticmethod
-    def term_notes_fit_storage_limit(term_notes: dict) -> bool:
+        self._revision = ""
+        self._backup_revision = ""
+        self._last_backup = monotonic()
+        self._saved = {}
         try:
-            return _term_notes_payload_size(term_notes) <= MAX_TERM_NOTES_BYTES
-        except (TypeError, ValueError, UnicodeError, RecursionError):
+            if self.path.is_symlink() or self.backup.is_symlink():
+                self._protect(_INVALID_DB)
+                return
+            if self.path.exists():
+                if not self.path.stat().st_size:
+                    raise ValueError("Empty database")
+                self.state, self._revision, self.origin = database.load(self.path)
+            elif self.backup.exists():
+                # Do not resurrect pre-upgrade JSON when an established library
+                # is missing. The user may have deliberately removed annotations.
+                self._open_backup()
+                return
+            elif any(self.path.with_name(self.path.name + suffix).exists()
+                     for suffix in ("-journal", "-wal", "-shm")):
+                self._protect(_INVALID_DB)
+                return
+            else:
+                self._initialize(directory)
+                if self.read_only:
+                    return
+        except database.UnsupportedDatabase:
+            self._protect(_UNSUPPORTED)
+            return
+        except (OSError, sqlite3.OperationalError):
+            self._protect(_BUSY)
+            return
+        except _READ_ERRORS:
+            self._open_backup()
+            return
+
+        try:
+            recover_shelf(directory, self.state.get("shelf_generation"))
+        except (OSError, TypeError, ValueError, RecursionError, RuntimeError):
+            self._protect("书架操作未能恢复，请备份数据目录并检查文件。")
+            return
+        self._saved = deepcopy(self.state)
+        if not self.backup.exists():
+            self.refresh_backup()
+
+    def _protect(self, message):
+        self.read_only = self.term_notes_read_only = True
+        self.warning = self.term_notes_warning = self.save_error = message
+
+    def _initialize(self, directory):
+        def check_source():
+            if legacy.source_stamp(directory) != original or self.backup.exists():
+                raise legacy.LegacyError("Library changed while converting")
+
+        try:
+            original = legacy.source_stamp(directory)
+            self.origin = legacy.read(directory, self.state)
+            self._revision = database.create(self.path, self.state, self.origin, before_publish=check_source)
+        except _READ_ERRORS:
+            self._protect(_MIGRATION_ERROR)
+            return
+        self.migrated = self.origin != "new"
+        if self.origin == "json-backup":
+            self.warning = "部分旧数据已从 JSON 备份迁入。原文件已保留，请核对书架和词条。"
+
+    def _open_backup(self):
+        try:
+            self.state, self._revision, self.origin = database.load(self.backup, read_only=True)
+        except _READ_ERRORS:
+            self._protect(_INVALID_DB)
+        else:
+            self._protect(_BACKUP_MODE)
+
+    def refresh_backup(self):
+        if self.read_only or self._backup_revision == self._revision:
             return False
+        try:
+            database.backup(self.path, self.backup)
+        except _READ_ERRORS:
+            # The live transaction is already durable. A failed backup must not
+            # trigger a shelf-file rollback against the committed catalog.
+            self.warning = "数据库已保存，但更新备份失败。请检查可用空间和文件权限。"
+            return False
+        self._backup_revision = self._revision
+        self._last_backup = monotonic()
+        return True
 
     def save(self):
         if self.read_only:
-            return None
-        data = deepcopy(self.state)
-        term_notes = _clean_term_notes(data.pop("term_notes", {}))
-        data["version"] = VERSION
-        write_term_notes = (
-            not self.term_notes_read_only
-            and (self.term_notes_path.exists() or bool(term_notes))
-        )
-        if write_term_notes and not self.term_notes_fit_storage_limit(term_notes):
+            self.save_error = self.warning
             return False
-        self._atomic_write_json(self.path, self.backup, data)
-        if write_term_notes:
-            self._atomic_write_json(
-                self.term_notes_path,
-                self.term_notes_backup,
-                {"version": TERM_NOTES_VERSION, "term_notes": term_notes},
-            )
+        self.save_error = ""
+        try:
+            state = _snapshot(self.state, self._saved)
+            changed = {name for name, value in state.items()
+                       if name not in self._saved or not _same(name, self._saved[name], value)}
+            if not changed:
+                return True
+            revision = database.save(self.path, self._revision, self._saved, state)
+        except database.StaleState:
+            self._protect(_CHANGED)
+            return False
+        except database.UnsupportedDatabase:
+            self._protect(_UNSUPPORTED)
+            return False
+        except _READ_ERRORS:
+            self.save_error = "保存失败，请检查用户数据目录的权限和可用空间。"
+            return False
+
+        refresh = bool(changed & {"term_notes", "bookmarks", "shelf_generation"})
+        if "books" in changed and len(state["books"]) != len(self._saved["books"]):
+            refresh = True
+        self._revision, self._saved = revision, state
+        if refresh or monotonic() - self._last_backup >= 300:
+            self.refresh_backup()
+        return True
