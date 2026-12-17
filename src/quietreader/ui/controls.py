@@ -3,7 +3,8 @@
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QComboBox, QFrame, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QAbstractButton, QApplication, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QPushButton, QScrollArea,
+    QSizePolicy, QSlider,
 )
 
 from quietreader.ui.icons import render_icon_pixmap, vector_icon
@@ -406,8 +407,8 @@ class FloatingPopover(QFrame):
         super().closeEvent(event)
 
 
-class QuietComboBox(QComboBox):
-    """QComboBox painting a crisp vector chevron_down arrow instead of Qt's CSS border dash."""
+class _ComboChevron:
+    """Use the same themed vector arrow on regular and editable font pickers."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -424,6 +425,14 @@ class QuietComboBox(QComboBox):
         pm = render_icon_pixmap("chevron_down", self._chevron_color, 12)
         painter.drawPixmap(self.width() - 19, (self.height() - 12) // 2, pm)
         painter.end()
+
+
+class QuietComboBox(_ComboChevron, QComboBox):
+    pass
+
+
+class QuietFontComboBox(_ComboChevron, QFontComboBox):
+    pass
 
 
 class ColorSwatchChip(QAbstractButton):

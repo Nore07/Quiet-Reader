@@ -80,7 +80,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     #surface {{ background: rgba({rgb},{surface_alpha}); {surface_frame} }}
 
     /* Unified single-row top bar */
-    QWidget#titleBar {{ background: transparent; border-bottom: 1px solid {c['line']}; }}
+    QWidget#titleBar {{ background: transparent; border: none; }}
     QLabel#brandMark {{
         background: {accent_soft};
         border: 1px solid {c['line']};
@@ -88,7 +88,10 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     }}
     QLabel#brand {{ font-size: 15px; font-weight: 600; letter-spacing: 1px; color: {brand_color}; }}
     QLabel#eyebrow {{ font-size: 10px; letter-spacing: 1.6px; color: {c['muted']}; }}
-    QLabel#headerCrumb {{ font-size: 12px; color: {c['muted']}; padding: 0 6px; }}
+    QLabel#headerCrumb {{ font-size: 13px; color: {ink_secondary}; padding: 0 7px; }}
+    QLabel#welcomeKicker {{ color: {ink_secondary}; letter-spacing: 1px; }}
+    QLabel#welcomeTitle {{ font-size: 28px; font-weight: 500; }}
+    QLabel#welcomeHint {{ color: {ink_secondary}; font-size: 12px; }}
     QFrame#toolbarSep {{ background: {line_strong}; border: none; max-width: 1px; min-width: 1px; }}
 
     /* Segmented navigation & controls */
@@ -203,6 +206,8 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     }}
     QLabel#popoverLabel {{ font-size: 11.5px; font-weight: 500; color: {c['muted']}; }}
     QLabel#popoverValue {{ font-size: 11.5px; font-weight: 600; color: {c['ink']}; }}
+    QLabel#typographyLabel {{ color: {ink_secondary}; font-size: 13px; }}
+    QLabel#typographyValue {{ color: {c['accent']}; font-size: 12px; font-weight: 600; }}
     QPushButton#popoverActionBtn {{
         color: {ink_secondary};
         background: {c['side']};
@@ -244,7 +249,6 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QFrame#sidebarBookCard {{
         background: transparent;
         border: none;
-        border-bottom: 1px solid {c['line']};
     }}
     QLabel#sidebarBookTitle {{ font-size: 13.5px; font-weight: 600; color: {c['ink']}; }}
     QLabel#sidebarBookMeta {{ font-size: 11px; color: {c['muted']}; }}
@@ -267,7 +271,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QPushButton#sidebarTabBtn:checked, QToolButton#sidebarTabBtn:checked {{ color: {c['accent']}; background: {accent_soft}; font-weight: 600; }}
 
     /* Surfaces & typography */
-    QWidget#sidebar {{ background: {c['side']}; border: 1px solid {c['line']}; border-radius: {RADIUS_CARD}px; }}
+    QWidget#sidebar {{ background: {c['side']}; border: none; border-radius: 8px; }}
     QWidget#shelfToolbar {{ background: transparent; }}
     QWidget#shelfActions QPushButton {{
         padding: 3px 11px;
@@ -282,7 +286,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QLabel#bookTitle {{ font-size: 18px; font-weight: 600; color: {c['ink']}; }}
     QLabel#chapterTitle {{ font-size: 13px; color: {c['muted']}; }}
     QLabel#status {{ color: {c['muted']}; font-size: 11px; }}
-    QLabel#pageStatus {{ color: {c['muted']}; font-size: 11.5px; padding: 0 4px; }}
+    QLabel#pageStatus {{ color: {ink_secondary}; font-size: 12px; padding: 0 3px; }}
     QLabel#toolbarLabel {{ color: {c['muted']}; font-size: 12px; }}
 
     /* General buttons */
@@ -307,6 +311,7 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
         font-weight: 600;
     }}
     QPushButton#primary:hover {{ background: {c['selected']}; color: {c['ink']}; border-color: {c['accent']}; }}
+    QPushButton#primary:disabled {{ background: {c['button']}; color: {c['muted']}; border-color: {c['line']}; }}
     QPushButton#quietAction {{ color: {c['muted']}; background: transparent; border-color: transparent; }}
     QPushButton#quietAction:hover {{ color: {c['ink']}; background: {accent_hover}; border-color: {c['line']}; }}
     QPushButton#secondaryAction {{ color: {ink_secondary}; background: {c['button']}; border-color: {c['line']}; }}
@@ -345,6 +350,10 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QListWidget::item {{ padding: 10px 8px; border-radius: 6px; }}
     QListWidget::item:selected {{ background: {c['selected']}; color: {c['ink']}; }}
     QListWidget::item:hover {{ background: {accent_hover}; }}
+    QListWidget#chapters {{ color: {ink_secondary}; padding: 0; }}
+    QListWidget#chapters::item {{ padding: 7px 9px; border-radius: 5px; border-left: 2px solid transparent; }}
+    QListWidget#chapters::item:selected {{ background: {accent_soft}; color: {c['accent']}; border-left-color: {c['accent']}; }}
+    QListWidget#chapters QScrollBar:vertical {{ width: 4px; }}
     QListWidget#termNotesList::item {{ padding: 7px 8px; border-radius: 6px; }}
     QListWidget#importTermList {{
         background: {elevated};
@@ -458,8 +467,9 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
         padding: 0 4px;
     }}
     QLabel#searchEmptyHint {{ color: {c['muted']}; font-size: 12px; padding: 14px 8px; }}
+    QLabel#searchPreview {{ color: {ink_secondary}; font-size: 12px; }}
     QListView#searchResults {{
-        background: transparent;
+        background: {c['side']};
         border: none;
         outline: 0;
         padding: 2px;
@@ -501,6 +511,9 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QComboBox#shelfSortCombo:focus {{ border-color: {c['accent']}; }}
     QComboBox#shelfSortCombo::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right; width: 22px; border: none; }}
     QComboBox#shelfSortCombo::down-arrow {{ image: none; width: 0; height: 0; border: none; }}
+    QFontComboBox#settingsFontCombo {{ padding: 4px 9px; }}
+    QFontComboBox#settingsFontCombo::drop-down {{ width: 24px; border: none; }}
+    QFontComboBox#settingsFontCombo::down-arrow {{ image: none; width: 0; height: 0; }}
     QFrame#viewToggleBox {{
         background: {c['side']};
         border: 1px solid {c['line']};
@@ -520,8 +533,6 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; font-weight: 600; }}
 
     /* Progress & scrollbars */
-    QProgressBar#bookProgress {{ background: {c.get('track', c['button'])}; border: none; border-radius: 2px; }}
-    QProgressBar#bookProgress::chunk {{ background: {c['accent']}; border-radius: 2px; }}
     QScrollBar:vertical {{ background: transparent; width: 7px; margin: 2px 1px; }}
     QScrollBar::handle:vertical {{ background: {line_strong}; min-height: 24px; border-radius: 3px; }}
     QScrollBar::handle:vertical:hover {{ background: {c['muted']}; }}

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from quietreader.domain.models import Settings
 from quietreader.persistence.store import MAX_TERM_TEXT
-from quietreader.ui.term_notes import compile_term_matcher, find_term_spans
+from quietreader.ui.term_notes import alias_from_selection, compile_term_matcher, find_term_spans
 from quietreader.ui.theme import colors
 from quietreader.i18n import tr
 from quietreader.ui.wheel_navigation import WheelPageAccumulator
@@ -82,6 +82,7 @@ class PageView(QWidget):
     term_hovered = Signal(object, object, str)
     term_hover_cleared = Signal()
     term_note_requested = Signal(str)
+    term_alias_requested = Signal(str)
     term_search_requested = Signal(str)
 
     _MAX_SECTION_PAGE_CACHE = 64
@@ -543,9 +544,9 @@ class PageView(QWidget):
         pad = self.settings.padding
         page_top = self.page * self.page_height
         if self._reflow_anchor_marker_rects:
-            paper = QColor(palette.get("paper", "#ffffff"))
-            marker_color = QColor("#9e2a2b" if paper.lightness() >= 128 else "#ffd166")
-            marker_width = max(2.2, round(self.settings.font_size * 0.12, 1))
+            marker_color = QColor(palette["ink"] if palette.get("custom_background") else palette["accent"])
+            marker_color.setAlpha(160)
+            marker_width = max(1.3, round(self.settings.font_size * 0.075, 1))
             painter.save()
             painter.setPen(QPen(marker_color, marker_width, Qt.PenStyle.SolidLine))
             for rect in self._reflow_anchor_marker_rects:
@@ -757,18 +758,6 @@ class PageView(QWidget):
             c["ink"] = self.settings.text_color
         painter.setPen(QColor(c["ink"]))
         if not self.text:
-            if self.focus_mode:
-                return
-            box = QRectF(self.rect()).adjusted(25, 10, -25, -10)
-            painter.setFont(QFont("Microsoft YaHei", 11))
-            painter.setPen(QColor(c["muted"]))
-            painter.drawText(box.adjusted(0, 0, 0, -130), Qt.AlignmentFlag.AlignCenter, tr("一 段 留 给 自 己 的 时 间", self.settings.language))
-            painter.setFont(QFont("Microsoft YaHei", 23))
-            painter.setPen(QColor(c["ink"]))
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, tr("把喧闹\n留在书页之外。", self.settings.language))
-            painter.setFont(QFont("Microsoft YaHei", 10))
-            painter.setPen(QColor(c["muted"]))
-            painter.drawText(box.adjusted(0, 160, 0, 0), Qt.AlignmentFlag.AlignCenter, tr("添加一本 TXT、EPUB 或 PDF\n文件与进度，只保存在这台电脑。", self.settings.language))
             return
         pad = self.settings.padding
         painter.setClipRect(QRectF(pad, pad, max(1, self.width() - 2 * pad), self.page_height))
@@ -900,6 +889,11 @@ class PageView(QWidget):
                     label = tr("编辑词条标注…" if exists else "添加词条标注…", lang)
                     menu.addSeparator()
                     menu.addAction(label, lambda t=collapsed: self.term_note_requested.emit(t))
+                    if self._term_notes and not exists and alias_from_selection(collapsed):
+                        menu.addAction(
+                            tr("添加为已有词条的别名…", lang),
+                            lambda t=collapsed: self.term_alias_requested.emit(t),
+                        )
             else:
                 term_hit = self._term_hit_at_point(QPointF(pos))
                 if term_hit is not None:
@@ -923,6 +917,7 @@ class PageView(QWidget):
     def contextMenuEvent(self, event):
         menu = self.build_context_menu(event.pos())
         menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def copy(self):
         QGuiApplication.clipboard().setText(self.selection.selectedText().replace("\u2029", "\n"))

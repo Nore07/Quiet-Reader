@@ -1,0 +1,343 @@
+"""Exercise the reader's layouts in a disposable library without desktop integration."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel
+
+from quietreader.content.local import load_book
+from quietreader.domain.models import Settings
+from quietreader.persistence.store import StateStore
+from quietreader.ui.window import MainWindow
+
+
+@pytest.fixture(scope="module")
+def app():
+    qt = QApplication.instance() or QApplication([])
+    qt.setQuitOnLastWindowClosed(False)
+    return qt
+
+
+@pytest.fixture
+def window(app, tmp_path):
+    store = StateStore(tmp_path / "library")
+    store.state["settings"]["language"] = "zh_CN"
+    win = MainWindow(store, enable_system=False)
+    win.resize(900, 660)
+    win.show()
+    app.processEvents()
+    yield win
+    win.shutdown()
+    win.deleteLater()
+    app.processEvents()
+
+
+def open_sample(window, tmp_path):
+    path = tmp_path / "海风经过旧车站.txt"
+    path.write_text(
+        "第一章 起点\n" + "列车经过海边的车站。\n" * 60
+        + "第二章 " + "很长的章节标题" * 5 + "\n"
+        + "天快黑了，长椅上还留着一本书。\n" * 80,
+        encoding="utf-8",
+    )
+    record = window.add_book_paths([path])[0]
+    window._loaded(load_book(record["path"]))
+    QTest.qWait(210)
+
+
+def fits(label):
+    return label.contentsRect().width() >= QFontMetrics(label.font()).horizontalAdvance(label.text())
+
+
+def test_empty_reader_shows_existing_actions_only(window, tmp_path, monkeypatch):
+    assert not window.sidebar.isVisible()
+    assert not window.reader_navigation.isVisible()
+    assert not window.progress.isVisible()
+    assert not window.status.isVisible()
+    assert window.welcome_button.isVisible()
+    calls = []
+    monkeypatch.setattr(window, "choose_file", lambda: calls.append("open"))
+    window.welcome_button.click()
+    assert calls == ["open"]
+    open_sample(window, tmp_path)
+    assert not window.welcome_button.isVisible()
+    assert window.sidebar.isVisible() and window.progress.isVisible()
+    window._clear_current_book()
+    assert window.welcome_button.isVisible()
+    assert not window.sidebar.isVisible()
+    window.welcome_button.click()
+    assert window.main_pages.currentWidget() is window.shelf
+
+
+def test_reader_progress_and_chapter_context(window, tmp_path, app):
+    open_sample(window, tmp_path)
+    assert "%" not in window.sidebar_book_meta.text()
+    assert not window.status.isVisible()
+    assert window.header_crumb.text() == window.chapter_title.text()
+    assert "%" in window.footer_book_progress.text()
+    assert "%" in window.progress.toolTip() and "%" not in window.page_label.text()
+    assert not window.chapters.horizontalScrollBar().isVisible()
+    assert window.chapters.item(1).toolTip() == window.chapters.item(1).text()
+    window.toggle_sidebar()
+    app.processEvents()
+    assert window.book.title in window.header_crumb.text()
+    window.show_shelf_page()
+    assert not window.status.isVisible()
+    window.show_settings("reading")
+    assert not window.status.isVisible()
+
+
+def test_narrow_manual_sidebar_keeps_labels_and_history_controls(window, tmp_path):
+    open_sample(window, tmp_path)
+    window._navigate_with_jump_history(1, 0)
+    window._navigate_with_jump_history(0, 150)
+    window.jump_back()
+    window.resize(380, 460)
+    window.toggle_sidebar()
+    QTest.qWait(240)
+    assert window.sidebar.isVisible()
+    for label in (window.page_label, window.footer_book_progress):
+        assert label.isVisible() and fits(label)
+    for button in (window.jump_back_button, window.jump_forward_button, window.previous, window.next):
+        assert button.isVisible() and button.width() >= 20
+    window.toggle_sidebar()
+    QTest.qWait(230)
+    assert fits(window.page_label) and fits(window.footer_book_progress)
+    assert abs(window.page_label.geometry().center().y()
+               - window.footer_book_progress.geometry().center().y()) <= 1
+
+
+def test_warning_survives_routine_messages_and_retranslation(window, tmp_path, monkeypatch):
+    open_sample(window, tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(window.store, "save", lambda: False)
+        assert not window.save_state()
+        window.set_status("书签已添加。")
+        window.show_settings("reading")
+        assert window.status.isVisible() and "保存失败" in window.status.text()
+        window.apply_settings(Settings(language="en"))
+        assert "Could not save" in window.status.text()
+    assert window.save_state()
+    assert not window.status.isVisible()
+    window.store.warning = "Recovered from backup"
+    window.set_status("书签已添加。")
+    assert window.status.isVisible() and window.status.text() == window.store.warning
+
+
+def test_wide_page_centers_text_without_changing_reading_position(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.open_section(1, 78)
+    window.resize(1440, 780)
+    QTest.qWait(240)
+    view = window.reader
+    assert view.width() - 2 * window.settings.padding == 38 * window.settings.font_size
+    assert abs(view.mapTo(window.reader_page, view.rect().center()).x()
+               - window.reader_page.rect().center().x()) <= 1
+    assert window.progress.width() == view.width() == window.reader_navigation.width()
+    assert view.offset == 78
+    window.toggle_focus()
+    QTest.qWait(220)
+    assert view.width() == window.width()
+    assert not window.grip.isVisible()
+    window.toggle_focus()
+    QTest.qWait(220)
+    assert view.offset == 78
+    assert window.grip.isVisible()
+    assert view.width() < window.width() - window.sidebar.width()
+
+
+def wait_for_search(window):
+    for _ in range(120):
+        if window._book_search_request is None and window._book_search_cancel_event is None:
+            return
+        QTest.qWait(20)
+    pytest.fail("Book search did not finish")
+
+
+def test_narrow_search_preserves_page_width_and_selected_result(window, tmp_path):
+    window.resize(380, 480)
+    open_sample(window, tmp_path)
+    width = window.reader.width()
+    window.open_book_search(initial_query="长椅")
+    wait_for_search(window)
+    QTest.qWait(220)
+    assert window.reader.width() == width
+    assert not window.sidebar.isVisible()
+    assert window.search_count_label.isVisible() and fits(window.search_count_label)
+    assert window.search_preview.isVisible() and "长椅" in window.search_preview.text()
+    assert window.search_input.hasFocus() and not window.search_results.isVisible()
+    assert fits(window.page_label) and fits(window.footer_book_progress)
+    QTest.keyClick(window.search_input, Qt.Key.Key_Return)
+    assert window._search_index == 1
+    window.search_list_button.click()
+    QTest.qWait(30)
+    results = window.search_results
+    assert results.isVisible() and results.width() == width
+    target = window.search_result_model.index(2, 0)
+    results.scrollTo(target)
+    QTest.mouseClick(results.viewport(), Qt.MouseButton.LeftButton, pos=results.visualRect(target).center())
+    assert window._search_index == 2 and not results.isVisible()
+    window.search_input.setFocus()
+    window.resize(900, 660)
+    QTest.qWait(240)
+    assert window.sidebar.isVisible() and results.isVisible()
+    assert results.currentIndex() == target and window.search_input.hasFocus()
+    window.resize(380, 480)
+    QTest.qWait(240)
+    assert window.search_input.text() == "长椅" and window._search_index == 2
+    assert not results.isVisible() and window.reader.width() == width
+    QTest.keyClick(window.search_input, Qt.Key.Key_Escape)
+    assert not window.search_bar.isVisible() and not window.sidebar.isVisible()
+
+
+def test_resizing_tracks_the_selected_match_until_the_reader_turns_a_page(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.open_book_search(initial_query="列车")
+    wait_for_search(window)
+    window._go_to_search_match(26)
+    _, offset, _ = window._search_matches[26]
+    view = window.reader
+    for width, height in ((380, 460), (900, 660), (560, 500), (380, 460)):
+        window.resize(width, height)
+        QTest.qWait(240)
+        assert view.offset == offset
+        assert view.page_offsets[view.page] <= offset
+        assert view.page + 1 == view.page_count or offset < view.page_offsets[view.page + 1]
+        results = window.search_results
+        if results.isVisible():
+            assert window.search_count_label.isVisible() and fits(window.search_count_label)
+            assert results.currentIndex().row() == 26
+            assert results.viewport().rect().intersects(results.visualRect(results.currentIndex()))
+    window.next.click()
+    page_offset = view.offset
+    assert page_offset > offset
+    window.resize(900, 660)
+    QTest.qWait(240)
+    assert view.offset == page_offset
+
+
+def test_inline_search_empty_and_navigation_states(window, tmp_path, app):
+    window.resize(420, 440)
+    open_sample(window, tmp_path)
+    window.open_book_search(initial_query="没有这个词")
+    wait_for_search(window)
+    assert "无匹配" in window.search_preview.text() and not window.search_next_button.isEnabled()
+    assert not window.search_count_label.isVisible()
+    assert not window.search_list_button.isEnabled()
+    window.search_input.clear()
+    assert not window.search_results.isVisible()
+    window.search_input.setText("列车")
+    wait_for_search(window)
+    window.search_list_button.click()
+    window.toggle_focus()
+    app.processEvents()
+    assert not window.search_bar.isVisible() and not window.search_results.isVisible()
+    window.toggle_focus()
+    app.processEvents()
+    assert window.search_bar.isVisible() and not window.search_results.isVisible()
+    window.toggle_sidebar()
+    assert window.sidebar.isVisible() and not window.search_bar.isVisible()
+    window.reading_tabs.setCurrentIndex(window.search_tab_index)
+    wait_for_search(window)
+    assert not window.sidebar.isVisible() and window.search_input.text() == "列车"
+    window.show_settings("appearance")
+    assert not window.search_bar.isVisible()
+    window.close_settings()
+    assert window.search_bar.isVisible()
+    window.search_close_button.click()
+    assert not window._search_active and not window.search_bar.isVisible()
+
+
+def test_grid_uses_available_width_and_keeps_the_current_book(window, tmp_path, monkeypatch):
+    paths = [tmp_path / f"车站来信第{index}卷.txt" for index in range(12)]
+    for path in paths:
+        path.write_text("第一章\n潮水退了，车就来了。", encoding="utf-8")
+    window.add_book_paths(paths)
+    window.show_shelf_page()
+    shelf = window.shelf
+    shelf._select_scope("all")
+    view = shelf.book_view
+    original = view.item(2)
+    book_id = original.data(Qt.ItemDataRole.UserRole)
+    view.setCurrentItem(original)
+    for width, columns in ((800, 4), (380, 2), (490, 3), (800, 4)):
+        window.resize(width, 650)
+        QTest.qWait(70)
+        rects = [view.visualItemRect(view.item(i)) for i in range(columns + 1)]
+        assert rects[0].top() == rects[-2].top() < rects[-1].top()
+        assert rects[-2].right() < view.viewport().width()
+        assert view.viewport().width() - rects[-2].right() < 24
+        assert view.currentItem() is original
+        assert not view.horizontalScrollBar().isVisible()
+    clicks = []
+    monkeypatch.setattr(shelf, "_show_book_context_menu", lambda view, pos: clicks.append(view.itemAt(pos)))
+    more = shelf._book_delegate.more_button_rect(view.visualItemRect(original))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=more.center())
+    assert clicks == [original]
+    shelf.list_btn.click()
+    QTest.qWait(50)
+    assert view.visualItemRect(view.item(0)).height() == shelf._book_delegate.LIST_ROW_HEIGHT
+    assert view.currentItem().data(Qt.ItemDataRole.UserRole) == book_id
+    shelf.grid_btn.click()
+    QTest.qWait(50)
+    assert view.visualItemRect(view.item(0)).top() == view.visualItemRect(view.item(3)).top()
+    assert view.currentItem().data(Qt.ItemDataRole.UserRole) == book_id
+
+
+def test_cover_title_wraps_without_partial_lines_or_broken_unicode(app):
+    from quietreader.ui.covers import _cover_title_lines
+
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(15)
+    metrics = QFontMetrics(font)
+    title = "远行的人寄来一封没有落款的信"
+    for text in (title, "灯塔\U0001f30a与车站", "QuietReader", "短篇"):
+        lines = _cover_title_lines(text, font, 104)
+        assert "".join(lines) == text and 1 <= len(lines) <= 3
+        assert all(metrics.horizontalAdvance(line) <= 104 for line in lines)
+    for text in (title * 10, "WayToTheSea" * 20, "Sea and Sky " * 20):
+        lines = _cover_title_lines(text, font, 104)
+        assert len(lines) == 3 and lines[-1].endswith("…")
+        assert all(metrics.horizontalAdvance(line) <= 104 for line in lines)
+
+
+def test_narrow_typography_fits_all_five_controls_and_keeps_live_settings(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.resize(420, 570)
+    window.show_settings("reading")
+    QTest.qWait(120)
+    page = window.settings_page
+    assert page.narrow_section_combo.isVisible()
+    heading = page.section_pages["reading"].findChild(QLabel, "settingsPageTitle")
+    assert page.scroll.verticalScrollBar().maximum() == 0
+    assert not heading.isVisible()
+    assert page.auto_save_note.isVisible() and page.reset_button.isVisible()
+    viewport = page.scroll.viewport()
+    assert len(page.typo_sliders) == 5
+    for slider in page.typo_sliders.values():
+        for control in (slider.minus_btn, slider.slider, slider.plus_btn, slider.value_label):
+            assert control.isVisible()
+            assert viewport.rect().contains(control.mapTo(viewport, control.rect().bottomRight()))
+    page.typo_sliders["padding"].plus_btn.click()
+    assert window.settings.padding == Settings().padding + 2
+    QTest.qWait(window.save_timer.interval() + 100)
+    assert window.store.state["settings"]["padding"] == window.settings.padding
+    page.reset_button.click()
+    assert window.settings.padding == Settings().padding
+    QTest.qWait(window.save_timer.interval() + 100)
+    assert window.store.state["settings"]["padding"] == Settings().padding
+    window.resize(380, 360)
+    QTest.qWait(80)
+    assert page.scroll.verticalScrollBar().maximum() > 0
+    assert page.reset_button.isVisible()
+    page.select_section("storage")
+    assert page.section_pages["storage"].findChild(QLabel, "settingsPageDesc").isVisible()
+    page.select_section("reading")
+    window.resize(900, 660)
+    QTest.qWait(80)
+    assert page.rail.isVisible() and heading.isVisible()
+    assert not page.narrow_section_combo.isVisible()
