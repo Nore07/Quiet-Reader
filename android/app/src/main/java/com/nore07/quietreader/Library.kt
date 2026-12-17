@@ -35,7 +35,9 @@ class Library(
         return File(directory, id)
     }
 
-    fun importBook(label: String, input: InputStream, encoding: String = "auto"): Loaded = input.use { source ->
+    fun importBook(
+        label: String, input: InputStream, encoding: String = "auto", initialCategory: String = ""
+    ): Loaded = input.use { source ->
         val tmp = File.createTempFile(".import-", ".part", directory)
         try {
             val md = MessageDigest.getInstance("SHA-256")
@@ -61,7 +63,7 @@ class Library(
             val title = doc.title.ifBlank { label.substringBeforeLast('.').trim().ifBlank { "未命名书籍" } }
             val record = prior?.copy(removed = false) ?: Book(
                 id, title.take(200), format, doc.author, doc.encoding, chapterTitle = doc.chapters.first().title,
-                resource = doc.chapters.first().resource, cover = doc.cover
+                resource = doc.chapters.first().resource, cover = doc.cover, category = initialCategory.take(32)
             )
             val target = file(id)
             val replacing = target.isFile

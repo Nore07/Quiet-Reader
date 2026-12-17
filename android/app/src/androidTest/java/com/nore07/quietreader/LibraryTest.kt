@@ -37,6 +37,22 @@ class LibraryTest {
         directory.deleteRecursively()
     }
 
+    @Test fun suggestedCategoryOnlyAppliesToNewBooksAndDoesNotOpenThem() {
+        val bytes = "原有内容不会因为再次找到而改变".toByteArray()
+        val fresh = library.importBook("旧事.txt", bytes.inputStream(), initialCategory = "微信")
+        assertEquals("微信", fresh.book.category)
+        assertEquals(0L, fresh.book.opened)
+        val edited = fresh.book.copy(category = "待读", offset = 2, opened = 1234)
+        db.books().put(edited)
+        val duplicate = library.importBook("同一篇.txt", bytes.inputStream(), initialCategory = "网盘")
+        assertTrue(duplicate.duplicate)
+        assertEquals(edited, duplicate.book)
+        db.books().put(edited.copy(removed = true))
+        val restored = library.importBook("重读.txt", bytes.inputStream(), initialCategory = "QQ")
+        assertFalse(restored.duplicate)
+        assertEquals(edited, restored.book)
+    }
+
     @Test fun duplicatesKeepProgressAndNamesDoNotConflateBooks() {
         val bytes = "第一章 甲\n正文\n第二章 乙\n短句".toByteArray()
         val first = library.importBook("相同.txt", bytes.inputStream())
