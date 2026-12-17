@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 
 enum class Panel {
     Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber,
-    Terms, EditTerm, PickAlias, TermCard, Inherit
+    Terms, EditTerm, PickAlias, TermCard, Inherit, Restore
 }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
 
@@ -72,10 +72,23 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     private var searchTicket = 0L
     private var loadEpoch = 0L
     private var atEnd = false
+    private var styleChanged = false
     var failureKind: String? = null
         private set
 
     init {
+        viewModelScope.launch {
+            try {
+                val cached = appearance
+                val onDisk = withContext(io) {
+                    db.styles().get()?.appearance()?.normalized() ?: cached.also { db.styles().put(it.row()) }
+                }
+                if (!styleChanged && appearance != onDisk) {
+                    appearance = onDisk
+                    onDisk.write(prefs)
+                }
+            } catch (e: Exception) { report(e) }
+        }
         state.get<String>("active")?.let { open(it) }
     }
 
@@ -84,8 +97,16 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     }
 
     fun changeStyle(value: Appearance) {
-        appearance = value.normalized()
+        val next = value.normalized()
+        if (appearance == next) return
+        styleChanged = true
+        appearance = next
         appearance.write(prefs)
+        store.writes.launch {
+            try {
+                if (appearance == next) db.styles().put(next.row())
+            } catch (_: Exception) { notify("本次排版未能保存") }
+        }
     }
 
     private fun report(error: Exception) {
@@ -299,6 +320,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun dismiss() {
         pendingText = null
+        backupPreview = null
         selectedText = ""
         selectedTerm = null
         inheritFrom = null
@@ -471,6 +493,62 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
             sourceTerms = emptyList()
             panel = Panel.Terms
             reportInPanel("已新增 " + result.accepted.size + " 条，跳过 " + result.skipped.size + " 条")
+        }
+    }
+
+    var backupPreview by mutableStateOf<BackupPreview?>(null)
+        private set
+    var operationLabel by mutableStateOf("正在打开书籍")
+        private set
+
+    private fun <T> backupJob(label: String, block: () -> T, done: (T) -> Unit) {
+        if (working || active != null) return
+        operationLabel = label
+        working = true
+        panelHint = ""
+        viewModelScope.launch {
+            try {
+                done(withContext(io) { block() })
+            } catch (e: Exception) {
+                report(e)
+            } finally {
+                working = false
+                operationLabel = "正在打开书籍"
+            }
+        }
+    }
+
+    fun exportRecords(uri: Uri) {
+        val style = appearance
+        backupJob("正在导出阅读记录", {
+            val encoded = library.exportBackup(style)
+            val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+            out.use { it.write(encoded) }
+        }) {
+            dismiss()
+            notify("已导出阅读记录，请另行保管原书")
+        }
+    }
+
+    fun previewRecords(uri: Uri) {
+        backupJob("正在核对备份", {
+            val input = app.contentResolver.openInputStream(uri) ?: throw IOException()
+            library.previewBackup(input)
+        }) { preview ->
+            backupPreview = preview
+            panel = Panel.Restore
+        }
+    }
+
+    fun confirmRestore(includeStyle: Boolean) {
+        val preview = backupPreview ?: return
+        backupJob("正在恢复记录", { library.restoreBackup(preview, includeStyle) }) {
+            if (includeStyle) {
+                appearance = preview.appearance
+                appearance.write(prefs)
+            }
+            dismiss()
+            notify("已恢复 " + preview.matches + " 本，跳过 " + preview.unmatched + " 本")
         }
     }
 

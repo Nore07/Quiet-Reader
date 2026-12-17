@@ -37,6 +37,7 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
         Panel.Typeset, Panel.Settings -> {
             PanelTitle(if (panel == Panel.Typeset) "阅读排版" else "设置", model)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, bottom = 32.dp)) {
+                if (panel == Panel.Settings) BackupActions(model)
                 AppearanceControls(model)
                 if (panel == Panel.Settings) {
                     HorizontalDivider(Modifier.padding(vertical = 14.dp))
@@ -52,6 +53,7 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
         Panel.PickAlias -> TermListPanel(model, picker = true)
         Panel.TermCard -> model.selectedTerm?.let { TermCardPanel(model, it) }
         Panel.Inherit -> InheritPanel(model)
+        Panel.Restore -> model.backupPreview?.let { RestorePanel(model, it) }
         Panel.BookInfo -> model.editingBook?.let { BookInfoPanel(model, it) }
         Panel.Bookmarks -> if (loaded != null) BookmarksPanel(model, loaded)
         Panel.EditMark -> model.editingMark?.let { EditBookmarkPanel(model, it) }

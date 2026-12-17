@@ -87,7 +87,7 @@ private fun QuietReader(model: ReaderModel) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text("正在打开书籍")
+                    Text(model.operationLabel)
                 }
             }
         }
@@ -104,14 +104,20 @@ private fun QuietReader(model: ReaderModel) {
     if (panel != null) {
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = model::dismiss, sheetState = sheet,
+            onDismissRequest = { if (!model.working) model.dismiss() }, sheetState = sheet,
             containerColor = MaterialTheme.colorScheme.surface,
             contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) }
         ) {
             if (model.panelHint.isNotBlank()) {
                 Text(model.panelHint, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
             }
-            PanelContent(panel, model, loaded)
+            if (model.working) {
+                Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(model.operationLabel)
+                }
+            } else PanelContent(panel, model, loaded)
         }
     }
 }

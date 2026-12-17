@@ -52,12 +52,16 @@ interface BookDao {
     fun savePosition(id: String, chapter: Int, offset: Int, quote: String, resource: String, title: String, progress: Float, time: Long)
 }
 
-@Database(entities = [Book::class, Bookmark::class, SavedJump::class, Term::class], version = 4, exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
+@Database(entities = [Book::class, Bookmark::class, SavedJump::class, Term::class, StyleRow::class],
+    version = 5, exportSchema = true, autoMigrations = [
+        AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)
+    ])
 abstract class ReaderDatabase : RoomDatabase() {
     abstract fun books(): BookDao
     abstract fun notes(): NoteDao
     abstract fun terms(): TermDao
+    abstract fun styles(): StyleDao
 
     companion object {
         fun open(context: Context): ReaderDatabase =

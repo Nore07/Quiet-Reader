@@ -60,6 +60,20 @@ class LibraryTest {
         assertTrue(directory.listFiles()!!.isEmpty())
     }
 
+    @Test fun insufficientSpaceDuringCopyPreservesExistingBookAndRemovesPartialData() {
+        val loaded = library.importBook("留在原处.txt", "这是原文".byteInputStream())
+        library.save(loaded.book.id, loaded.doc, Position(0, 2))
+        val before = db.books().records()
+        val almostFull = Library(directory, db) { 65_536L }
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            almostFull.importBook("新书.txt", ByteArray(90_000) { 65 }.inputStream())
+        }
+        assertTrue(error.message.orEmpty().contains("空间不足"))
+        assertEquals(before, db.books().records())
+        assertEquals("这是原文", library.load(loaded.book.id).doc.chapters.single().text)
+        assertEquals(listOf(loaded.source), directory.listFiles()!!.toList())
+    }
+
     @Test fun manualChangeKeepsOriginalAfterFailure() {
         val first = library.importBook("旧书.txt", "小舟".toByteArray(charset("GBK")).inputStream())
         assertEquals("小舟", first.doc.chapters.single().text)

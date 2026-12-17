@@ -9,7 +9,11 @@ import java.security.MessageDigest
 data class Loaded(val book: Book, val doc: Document, val source: File, val duplicate: Boolean = false)
 
 /** Blocking library operations run on the model's serial I/O dispatcher. */
-class Library(private val directory: File, val db: ReaderDatabase) {
+class Library(
+    private val directory: File,
+    val db: ReaderDatabase,
+    private val availableBytes: () -> Long = { directory.usableSpace }
+) {
     companion object {
         const val MAX_BYTES = 24 * 1024 * 1024
         const val MAX_PDF_BYTES = 128 * 1024 * 1024
@@ -32,6 +36,8 @@ class Library(private val directory: File, val db: ReaderDatabase) {
         try {
             val md = MessageDigest.getInstance("SHA-256")
             val isPdf = label.endsWith(".pdf", ignoreCase = true)
+            // Capture the copy budget once. Concurrent changes can still make write/sync fail.
+            val budget = availableBytes()
             tmp.outputStream().use { out ->
                 val block = ByteArray(64 * 1024)
                 var size = 0L
@@ -41,6 +47,7 @@ class Library(private val directory: File, val db: ReaderDatabase) {
                     size += n
                     if (isPdf) require(size <= MAX_PDF_BYTES) { "PDF 超过 128 MiB，请分卷阅读" }
                     else require(size <= MAX_BYTES) { "TXT 和 EPUB 单本最多 24 MiB" }
+                    require(size <= budget) { "手机存储空间不足，未导入这本书" }
                     md.update(block, 0, n)
                     out.write(block, 0, n)
                 }
@@ -70,7 +77,7 @@ class Library(private val directory: File, val db: ReaderDatabase) {
         }
     }
 
-    private fun parse(source: File, format: String, encoding: String): Document {
+    internal fun parse(source: File, format: String, encoding: String): Document {
         require(source.isFile) { "找不到本地副本，请重新导入原书" }
         return when (format) {
             "TXT" -> TextBook.decode(source.readBytes(), encoding)
