@@ -16,7 +16,9 @@ Press `Ctrl+O` to choose a local TXT, EPUB, or PDF file, or drag a file into the
 
 ![An open EPUB with the table of contents on the left and chapter and book progress at the bottom](docs/screenshots/reader-open.png)
 
-Use the sidebar to switch between contents, bookmarks, and book info. Click the sidebar button in the top bar to collapse it. The progress bar at the bottom lets you seek within the current chapter. Whole-book progress appears to the right of the page controls. Reopening a book restores your last reading position.
+Use the sidebar to switch between contents, bookmarks, and book info. QuietReader remembers whether you last expanded or collapsed the sidebar with the top bar button. Narrow windows, searches, and Focus mode can temporarily change its visibility without changing your preference.
+
+Each bookmark shows the chapter name and your note. If the note is empty, the second line shows an excerpt from the saved location. Clicking a bookmark returns to the same passage even after you change the font size or resize the window. The bottom progress bar lets you seek within the current chapter. Whole-book progress appears to the right of the page controls. Reopening a book restores your last reading position.
 
 ### Term notes
 
@@ -24,13 +26,15 @@ Use the sidebar to switch between contents, bookmarks, and book info. Click the 
 
 Select a word in the text, right-click, and choose **Add term note** to enter a note. You can also open **Terms** in the sidebar and click **Add**. Matching terms are marked in the text. Hover over a marked term to read its note. Use the list to filter, edit, or delete notes. Double-click a term to search for it in the book, or import terms from another book.
 
-To link a new nickname to an existing note, select it in the text, right-click, and choose **Add as an alias to an existing term…**. Search by name, alias, or note, then double-click a result or press Enter. Both names share the same note. This also works in Focus mode.
+To link a new nickname to an existing note, select it in the text, right-click, and choose **Add as an alias to an existing term…**. Search by name, alias, or note, then double-click a result or press Enter. Both names share the same note. If you chose the wrong term, click **Undo** in the notification to remove just the new alias. Both actions work in Focus mode.
 
 ### Search within a book
 
 ![The sidebar search panel showing snippets for “电车” and the current match position](docs/screenshots/book-search.png)
 
-Open **Search** in the sidebar and enter a keyword to search the whole book. Results include surrounding text. Use the arrows beside the search field or press `Enter` / `Shift+Enter` to move between matches. Click a result snippet to jump to it in the text; the active match is highlighted.
+In the regular reading view, press `Ctrl+F` or open **Search** in the sidebar to look for the text you type. To find all names for a term, right-click its marker in the text and choose Search, or double-click it in the terms list. The **Aliases** label shows when the search includes all names. Editing the query returns to a literal search.
+
+Use the arrows beside the search field or press `Enter` / `Shift+Enter` to move between matches. Click a result snippet to jump to it in the text. The active match is highlighted.
 
 ### Focus mode
 
@@ -54,7 +58,7 @@ Open a book, click the fish icon in the reading toolbar, then choose **Enter Moy
 
 ![Bookshelf cover grid with Recently read, All books, and custom categories on the left](docs/screenshots/bookshelf.png)
 
-Use the left pane to browse recently read books, all books, or a category. Search by title or author, sort by last read, title, or reading progress, and switch between the cover grid and list views. Import books with **Add books** or by dragging local files into the window. Drag selected books onto a category to move them, or use a book's **···** menu to change its displayed title.
+Use the left pane to browse recently read books, all books, or a category. Press `Ctrl+F` on the bookshelf to search the current view by title or author. You can sort by last read, title, or reading progress, and switch between the cover grid and list views. Import books with **Add books** or by dragging local files into the window. Drag selected books onto a category to move them, or use a book's **···** menu to change its displayed title.
 
 ### Appearance and layout
 
