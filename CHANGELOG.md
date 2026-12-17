@@ -1,5 +1,49 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.1.2] — 2026-12-17
+
+### 简体中文
+
+从 1.1.1 升级后，读到人物的新称呼时，可以在原地给已有词条添加别名。专注模式会在插画出现前提醒你，快速滚动也更容易停在想读的那一页。
+
+#### 词条与查找
+
+- **直接添加别名。** 在普通阅读或专注模式下，选中人物的新称呼，右键选择「添加为已有词条的别名…」。可以按本名、别名或说明筛选，双击或按回车确认。选错时，点击提示里的「撤销」即可移除刚添加的别名，原说明和其他别名都会保留。
+- **一次找到所有称呼。** 在普通阅读页右键搜索已标记的词条，或双击词条列表中的条目，可按正文顺序查找本名和全部别名。搜索框会显示「含别名」。修改关键词或按 `Ctrl+F` 后恢复按原文查找。
+- **小窗口搜索保留正文宽度。** 搜索框和当前结果摘要移到正文上方，按需展开列表。切换窗口宽度时保留选中的匹配项。在书架按 `Ctrl+F` 可以直接查找当前分类里的书。
+
+#### 翻页与专注模式
+
+- **提前提醒插画。** 专注模式会根据当前排版，在页边显示「下页有插画」，下一章首页也能识别。连续向下滚动或长按下一页键到达提醒页时会停住。停滚约 0.3 秒再滚，或松开按键再按一次，即可查看插画。
+- **减少滚轮连翻。** 普通阅读和专注模式下，一次大幅滚动最多翻一页。摸鱼模式的单行和双行阅读条一次最多移动一个片段。同方向翻动至少间隔 0.3 秒，反向可以立即回看，松手后不会补翻。
+
+#### 阅读界面与书架
+
+- **阅读页更简洁。** 宽屏下正文按字号居中限宽，重排后以细线标出原阅读位置。窄窗下更容易看清翻页和历史跳转按钮。侧栏会记住上次手动展开或收起的选择。
+- **书签更容易辨认。** 第一行显示章节名，第二行优先显示笔记，没有笔记时摘录原文。改变字号或窗口大小后仍能回到原段落。
+- **书架和排版设置更适应小窗口。** 封面网格按可用宽度排列，自动生成的封面最多显示三行书名。精简空书库提示，窄窗也能调整字体、字号、行距、字距、段距和页边距。
+
+#### 从 1.1.1 升级
+
+沿用现有 SQLite 书库，无需迁移。新增的侧栏偏好默认展开，原有书签、词条和阅读进度继续保留。升级前请从托盘完全退出阅读器并备份整个 `data` 或自定义数据目录。安装版可在原目录升级，便携版请解压到新目录，首次启动前复制完整的旧 `data` 文件夹。两个 Windows x64 软件包均未签名。
+
+### English
+
+- **Term aliases.** Select a nickname in the regular reading view or Focus mode to link it to an existing note. Search by name, alias or note and undo a mistaken link from the notification. Searching from a term marker or the terms list includes all its names. Typing a query or pressing `Ctrl+F` returns to literal search.
+- **Focus mode.** “Image on next page” appears in the page margin, including at chapter boundaries. Continuous scrolling or holding the next-page key pauses at the warning. Stop scrolling for about 0.3 seconds and scroll again, or release and press the key again to continue.
+- **Wheel navigation.** A large wheel movement advances at most one page or one passage in the one-line and two-line Moyu layouts. Turns in the same direction are at least 300 ms apart. Reverse direction to go back immediately.
+- **Reading and search.** Wide windows center the text at a comfortable line length. In narrow windows, search moves above the text and keeps the selected match in view. The sidebar remembers your last manual choice. Bookmarks show the chapter and a note or an excerpt.
+- **Bookshelf and settings.** `Ctrl+F` focuses search in the current bookshelf category. The grid adapts to the available width, generated covers show up to three lines of the title, and the typography controls fit better in narrow windows.
+
+**Upgrading from 1.1.1.** The SQLite library format is unchanged. Existing bookmarks, terms and positions are preserved. The sidebar defaults to expanded. Quit the reader from the tray and back up the entire `data` folder or your custom directory. Run Setup in the existing installation directory, or extract the portable ZIP to a new folder and copy the old `data` folder before starting. Both Windows x64 packages are unsigned.
+
+### SHA-256
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.1.2-Windows-x64.zip` | `a3db919334922e172ace8a9c4e6f6beb95184e9ebed04f5340a956f951b21fb7` |
+| `QuietReader-Setup-1.1.2-x64.exe` | `52569be4f00ca6c32ebf7697ef4d63a4fa22b12527684d20da5490347a908069` |
+
 ## [1.1.1] — 2026-12-17
 
 ### 简体中文
