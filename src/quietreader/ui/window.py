@@ -1705,7 +1705,7 @@ class MainWindow(QMainWindow):
         self.settings_shortcut = QShortcut(QKeySequence("Ctrl+,"), self)
         self.settings_shortcut.activated.connect(self.show_settings)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
-        self.search_shortcut.activated.connect(self.open_book_search)
+        self.search_shortcut.activated.connect(self._find_on_current_page)
         self.jump_back_shortcut = QShortcut(QKeySequence("Alt+Left"), self)
         self.jump_back_shortcut.setAutoRepeat(False)
         self.jump_back_shortcut.activated.connect(self.jump_back)
@@ -2614,6 +2614,16 @@ class MainWindow(QMainWindow):
                 self.search_list_button.setChecked(False)
                 self.search_results.hide()
             self.reader.setFocus()
+
+    def _find_on_current_page(self):
+        if self.focus_mode or self.moyu_mode or self._shortcut_capture_active:
+            return
+        page = self.main_pages.currentWidget()
+        if page is self.shelf:
+            self.shelf.search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self.shelf.search_input.selectAll()
+        elif page is self.reader_page:
+            self.open_book_search()
 
     def _set_search_term_names(self, names: tuple[str, ...] = ()):
         # Keep the scope separate from the editable query so typing is always literal.

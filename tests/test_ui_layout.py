@@ -252,6 +252,35 @@ def test_inline_search_empty_and_navigation_states(window, tmp_path, app):
     assert not window._search_active and not window.search_bar.isVisible()
 
 
+@pytest.mark.parametrize("opened", [False, True])
+def test_ctrl_f_on_shelf_stays_in_scope_and_selects_the_query(window, tmp_path, opened):
+    if opened:
+        open_sample(window, tmp_path)
+    window.show_shelf_page()
+    shelf = window.shelf
+    shelf._select_scope("recent")
+    shelf.search_input.setText("旧车站")
+    QTest.qWait(200)
+    shelf.book_view.setFocus()
+    QTest.keyClick(shelf.book_view, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert window.main_pages.currentWidget() is shelf
+    assert shelf.search_input.hasFocus() and shelf.search_input.selectedText() == "旧车站"
+    assert shelf._scope_kind == "recent" and not window._search_active
+
+
+def test_ctrl_f_does_not_leave_settings_and_still_finds_in_reader(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.show_settings("reading")
+    QTest.keyClick(window.settings_page, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert window.main_pages.currentWidget() is window.settings_page
+    assert not window._search_active
+    window.close_settings()
+    window.reader.setFocus()
+    QTest.keyClick(window.reader, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert window.main_pages.currentWidget() is window.reader_page
+    assert window._search_active and window.search_input.hasFocus()
+
+
 def test_grid_uses_available_width_and_keeps_the_current_book(window, tmp_path, monkeypatch):
     paths = [tmp_path / f"车站来信第{index}卷.txt" for index in range(12)]
     for path in paths:
