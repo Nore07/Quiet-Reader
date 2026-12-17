@@ -123,6 +123,7 @@ class Settings:
     focus_auto_background: bool = False
     focus_sample_trigger: str = "auto"
     focus_complex_opacity: float = 0.20
+    sidebar_collapsed: bool = False
 
     @classmethod
     def from_dict(cls, raw):
@@ -141,7 +142,10 @@ class Settings:
                     setattr(result, key, convert(max(low, min(high, value))))
             except (ValueError, TypeError, OverflowError):
                 pass
-        for key in ["always_on_top", "close_to_tray", "global_hotkey", "auto_check_updates", "focus_auto_background"]:
+        for key in (
+            "always_on_top", "close_to_tray", "global_hotkey", "auto_check_updates",
+            "focus_auto_background", "sidebar_collapsed",
+        ):
             if type(raw.get(key)) is bool:
                 setattr(result, key, raw[key])
         if raw.get("theme") in ("system", "light", "dark", "sepia"):

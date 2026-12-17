@@ -888,8 +888,9 @@ class MainWindow(QMainWindow):
         self._moyu_auto_hidden = False
         self._moyu_auto_hide_armed = False
         self._moyu_menu_open = False
-        self.sidebar_collapsed = False
-        self._user_sidebar_collapsed = False
+        # Effective visibility can change during search and narrow layouts.
+        # Only a manual toggle updates the preference kept in settings.
+        self.sidebar_collapsed = self.settings.sidebar_collapsed
         self._was_narrow = False
         self._shelf_actions_in_narrow = False
         self._pre_settings_page = None
@@ -2732,7 +2733,7 @@ class MainWindow(QMainWindow):
             self.reading_tabs.setCurrentIndex(self._search_return_tab)
         if was_active:
             self.sidebar_collapsed = (
-                self.width() < NARROW_BREAKPOINT or self._user_sidebar_collapsed
+                self.width() < NARROW_BREAKPOINT or self.settings.sidebar_collapsed
             )
             self._sync_sidebar_toggle_visual()
         if hasattr(self, "reader"):
@@ -4340,7 +4341,7 @@ class MainWindow(QMainWindow):
         refocus = self.search_input.hasFocus() and inline != self._inline_search
         if is_narrow != self._was_narrow:
             self._was_narrow = is_narrow
-            self.sidebar_collapsed = is_narrow or (self._user_sidebar_collapsed and not search_tab)
+            self.sidebar_collapsed = is_narrow or (self.settings.sidebar_collapsed and not search_tab)
             self._sync_sidebar_toggle_visual()
         if inline and not self.sidebar_collapsed:
             self.sidebar_collapsed = True
@@ -4415,8 +4416,8 @@ class MainWindow(QMainWindow):
         if self._inline_search:
             self.close_book_search(focus_reader=False)
         self.sidebar_collapsed = not self.sidebar_collapsed
-        if self.width() >= NARROW_BREAKPOINT:
-            self._user_sidebar_collapsed = self.sidebar_collapsed
+        self.settings.sidebar_collapsed = self.sidebar_collapsed
+        self.schedule_save()
         self._update_sidebar_toggle()
 
     def show_reading_page(self, checked=False):

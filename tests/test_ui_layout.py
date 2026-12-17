@@ -111,6 +111,53 @@ def test_narrow_manual_sidebar_keeps_labels_and_history_controls(window, tmp_pat
                - window.footer_book_progress.geometry().center().y()) <= 1
 
 
+def test_manual_sidebar_state_survives_restart_search_and_focus(window, tmp_path, app):
+    open_sample(window, tmp_path)
+    window.sidebar_toggle.click()
+    assert not window.sidebar.isVisible()
+    window.open_book_search(initial_query="长椅")
+    wait_for_search(window)
+    assert window.sidebar.isVisible()
+    window.shutdown()
+
+    # Restart while a search had temporarily expanded the manually hidden sidebar.
+    restored = MainWindow(StateStore(tmp_path / "library"), enable_system=False)
+    try:
+        restored.resize(900, 660)
+        restored.show()
+        restored.restore_last()
+        for _ in range(120):
+            if restored.book and not restored.loading:
+                break
+            QTest.qWait(25)
+        assert restored.book and not restored.sidebar.isVisible()
+        assert restored.sidebar_toggle.accessibleName() == "展开目录栏"
+        restored.toggle_focus()
+        restored.toggle_focus()
+        restored.open_book_search()
+        restored.close_book_search()
+        assert not restored.sidebar.isVisible()
+        restored.sidebar_toggle.click()
+        assert restored.sidebar.isVisible()
+        restored.resize(400, 520)
+        QTest.qWait(220)
+        assert not restored.sidebar.isVisible()
+        assert restored.save_state()
+        assert StateStore(tmp_path / "library").state["settings"]["sidebar_collapsed"] is False
+        restored.resize(900, 660)
+        assert restored.sidebar.isVisible()
+    finally:
+        restored.shutdown()
+        restored.deleteLater()
+        app.processEvents()
+
+
+def test_sidebar_preference_defaults_and_only_accepts_booleans():
+    assert Settings.from_dict({}).sidebar_collapsed is False
+    assert Settings.from_dict({"sidebar_collapsed": "false"}).sidebar_collapsed is False
+    assert Settings.from_dict({"sidebar_collapsed": True}).sidebar_collapsed is True
+
+
 def test_warning_survives_routine_messages_and_retranslation(window, tmp_path, monkeypatch):
     open_sample(window, tmp_path)
     with monkeypatch.context() as patch:
