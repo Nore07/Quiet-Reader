@@ -1,10 +1,16 @@
 package com.nore07.quietreader
 
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.BackgroundColorSpan
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -17,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -74,7 +81,8 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     }
 
     Box(Modifier.fillMaxSize().background(color.background)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = style.margin.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = style.margin.dp)
+            .padding(bottom = if (model.search.hit != null) 50.dp else 0.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { model.menu = !model.menu },
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(chapter.title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1,
@@ -84,11 +92,19 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }.testTag("readerPage")) {
                 if (layout != null) {
                     val raw = remember(layout, page) { layout.contents(page) }
-                    val contents = if (raw.hasImages()) key(raw) {
+                    val displayed = if (raw.hasImages()) key(raw) {
                         produceState(raw) {
                             value = withContext(Dispatchers.IO) { raw.materializeImages() }
                         }.value
                     } else raw
+                    val match = model.search.hit?.takeIf { it.position.chapter == pos.chapter }
+                    val contents = remember(displayed, match, pageStart) {
+                        if (match == null) displayed else SpannableString(displayed).apply {
+                            val a = maxOf(0, match.position.offset - pageStart)
+                            val b = minOf(length, match.position.offset + match.length - pageStart)
+                            if (b > a) setSpan(BackgroundColorSpan(0x97d8a12c.toInt()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                    }
                     val ink = color.onBackground.toArgb()
                     AndroidView(
                         factory = { PageText(it) },
@@ -109,7 +125,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                                     model.menu -> model.menu = false
                                     link != null -> {
                                         val target = doc.follow(link.target)
-                                        if (target != null) model.jump(target) else model.notify("未找到书内链接目标")
+                                        if (target != null) model.navigate(target) else model.notify("未找到书内链接目标")
                                     }
                                     x < area.width * .3f -> turn(-1)
                                     x > area.width * .70f -> turn(1)
@@ -127,6 +143,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                 Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color.onSurfaceVariant)
             }
         }
+        if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
         if (model.menu) {
             ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
             ReaderBottom(model, loaded, Modifier.align(Alignment.BottomCenter))
@@ -141,6 +158,12 @@ fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
             IconButton(onClick = model::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "回到书架") }
             Text(loaded.book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { model.stepHistory(false) }, enabled = model.history.back.isNotEmpty()) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "跳转后退")
+            }
+            IconButton(onClick = { model.stepHistory(true) }, enabled = model.history.forward.isNotEmpty()) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "跳转前进")
+            }
             if (loaded.book.format == "TXT") {
                 TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
             }
@@ -151,18 +174,31 @@ fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
 @Composable
 fun ReaderBottom(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
     val chapter = model.position.chapter
+    var preview by remember(chapter) { mutableStateOf<Float?>(null) }
+    val progress = preview ?: loaded.doc.progressInChapter(model.position)
     Surface(modifier.fillMaxWidth(), shadowElevation = 8.dp) {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = chapter > 0, onClick = { model.jump(Position(chapter - 1)) }) { Text("上一章") }
+                TextButton(enabled = chapter > 0, onClick = { model.navigate(Position(chapter - 1)) }) { Text("上一章") }
                 Text(loaded.doc.chapters[chapter].title, Modifier.weight(1f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 TextButton(enabled = chapter < loaded.doc.chapters.lastIndex,
-                    onClick = { model.jump(Position(chapter + 1)) }) { Text("下一章") }
+                    onClick = { model.navigate(Position(chapter + 1)) }) { Text("下一章") }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("本章", fontSize = 12.sp)
+                Slider(progress, { preview = it }, modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                    .semantics { contentDescription = "本章进度" }, onValueChangeFinished = {
+                    preview?.let { model.jump(loaded.doc.withinChapter(chapter, it)) }
+                    preview = null
+                })
+                Text(percent(progress), fontSize = 12.sp)
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
                 MenuAction("目录", { Icon(Icons.AutoMirrored.Filled.List, null) }) { model.panel = Panel.Contents }
+                MenuAction("书签", { Icon(Icons.Default.Star, null) }) { model.panel = Panel.Bookmarks }
+                MenuAction("搜索", { Icon(Icons.Default.Search, null) }) { model.panel = Panel.Search }
                 MenuAction("排版", { Text("Aa", fontSize = 19.sp, lineHeight = 23.sp) }) { model.panel = Panel.Typeset }
                 MenuAction("收起", { Icon(Icons.Default.KeyboardArrowDown, null) }) { model.menu = false }
             }

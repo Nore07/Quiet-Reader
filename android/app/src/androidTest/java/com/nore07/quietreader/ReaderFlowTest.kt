@@ -1,8 +1,6 @@
 package com.nore07.quietreader
 
-import android.view.ViewGroup
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,20 +10,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
-import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class ReaderFlowTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
-    private val model get() = ui.activity.model
-
-    private fun waitFor(condition: () -> Boolean) = ui.waitUntil(20_000) { ui.runOnIdle(condition) }
-    private fun page() = (ui.activity.window.decorView as ViewGroup).descendants.filterIsInstance<PageText>().firstOrNull()
+class ReaderFlowTest : ReaderDriver() {
 
     @Test fun readTurnChangeTypeRecreateAndResume() {
         ui.runOnIdle {

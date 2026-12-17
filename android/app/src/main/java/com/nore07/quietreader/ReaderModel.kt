@@ -10,24 +10,27 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Panel { Contents, Typeset, Encoding, Settings }
+enum class Panel { Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
 
 class ReaderModel(private val app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
-    private val db = ReaderDatabase.open(app)
-    private val io = Dispatchers.IO.limitedParallelism(1)
-    private val library by lazy { Library(File(app.filesDir, "books"), db) }
+    private val store = app as QuietApplication
+    private val db = store.database
+    private val io = store.io
+    private val library get() = store.library
     private val prefs = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
     private val messages = Channel<Notice>(Channel.BUFFERED)
     val notices = messages.receiveAsFlow()
@@ -44,7 +47,20 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     var working by mutableStateOf(false)
         private set
     var pendingText by mutableStateOf<Uri?>(null)
+    var editingBook by mutableStateOf<Book?>(null)
+        private set
+    var editingMark by mutableStateOf<Bookmark?>(null)
+        private set
+    var history by mutableStateOf(JumpHistory())
+        private set
+    var search by mutableStateOf(SearchSession())
+        private set
+    private var searchJob: Job? = null
+    private var searchTicket = 0L
+    private var loadEpoch = 0L
     private var atEnd = false
+    var failureKind: String? = null
+        private set
 
     init {
         state.get<String>("active")?.let { open(it) }
@@ -61,6 +77,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     private fun report(error: Exception) {
         if (error is CancellationException) throw error
+        failureKind = error.javaClass.simpleName
         notify(when (error) {
             is SecurityException -> "文件未获授权，请重新选择"
             is IOException -> "无法读写文件，请检查文件和剩余空间"
@@ -73,9 +90,16 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     private fun loadJob(uri: Uri? = null, task: () -> Loaded) {
         if (working) return
         working = true
+        failureKind = null
         viewModelScope.launch {
             try {
-                val loaded = withContext(io) { task() }
+                val (loaded, jumps) = withContext(io) {
+                    val book = task()
+                    book to library.history(book.book.id)
+                }
+                loadEpoch++
+                history = jumps
+                stopSearch()
                 atEnd = false
                 position = loaded.book.positionIn(loaded.doc)
                 active = loaded
@@ -132,6 +156,110 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         }
     }
 
+    private fun <T> write(task: Library.() -> T, onSuccess: (T) -> Unit = {}) {
+        val epoch = loadEpoch
+        viewModelScope.launch {
+            try {
+                val result = withContext(io) { library.task() }
+                if (epoch == loadEpoch) onSuccess(result)
+            } catch (e: Exception) {
+                report(e)
+            }
+        }
+    }
+
+    fun editBook(book: Book) {
+        editingBook = book
+        panel = Panel.BookInfo
+    }
+
+    fun updateBook(title: String, category: String, remove: Boolean) {
+        val book = editingBook ?: return
+        write({ editBook(book.id, title, category, remove) }) {
+            dismiss()
+            notify(if (remove) "已移出书架，重新导入原书可恢复记录" else "书籍信息已保存")
+        }
+    }
+
+    private fun updateHistory(value: JumpHistory) {
+        val id = active?.book?.id ?: return
+        history = value
+        write({ saveHistory(id, value) })
+    }
+
+    fun navigate(target: Position, keepSearch: Boolean = false) {
+        val p = active?.doc?.clamp(target) ?: return
+        if (!keepSearch || search.selected < 0) {
+            if (p != position) updateHistory(history.push(position))
+        }
+        if (!keepSearch) stopSearch()
+        jump(p)
+        menu = false
+        dismiss()
+    }
+
+    fun stepHistory(ahead: Boolean) {
+        val (updated, target) = history.move(position, ahead) ?: return
+        updateHistory(updated)
+        stopSearch()
+        jump(target)
+        dismiss()
+        menu = false
+    }
+
+    fun bookmarks(id: String) = db.notes().observe(id).catch { notify("暂时无法读取书签") }
+
+    fun editMark(mark: Bookmark? = null) {
+        val book = active ?: return
+        editingMark = mark ?: Bookmark.at(book, position)
+        panel = Panel.EditMark
+    }
+
+    fun putMark(mark: Bookmark) {
+        if (active?.book?.id != mark.bookId) return
+        write({ putBookmark(mark) }) {
+            editingMark = null
+            panel = Panel.Bookmarks
+        }
+    }
+
+    fun removeMark(mark: Bookmark) {
+        if (active?.book?.id != mark.bookId) return
+        write({ db.notes().delete(mark.bookId, mark.id) }) {
+            editingMark = null
+            panel = Panel.Bookmarks
+        }
+    }
+
+    fun stopSearch() {
+        searchTicket++
+        searchJob?.cancel()
+        search = SearchSession()
+    }
+
+    fun find(query: SearchQuery) {
+        val doc = active?.doc ?: return
+        searchJob?.cancel()
+        val ticket = ++searchTicket
+        search = SearchSession(query, running = query.word.isNotBlank())
+        if (!search.running) return
+        searchJob = viewModelScope.launch {
+            delay(140)
+            val results = withContext(Dispatchers.Default) {
+                doc.findAll(query) { ensureActive() }
+            }
+            if (ticket == searchTicket && active?.doc === doc) {
+                search = SearchSession(query, results)
+            }
+        }
+    }
+
+    fun showResult(index: Int) {
+        val hit = search.results.items.getOrNull(index) ?: return
+        navigate(hit.position, keepSearch = true)
+        search = search.copy(selected = index)
+    }
+
     fun reachedEnd(reached: Boolean) {
         if (atEnd != reached) {
             atEnd = reached
@@ -143,7 +271,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         val loaded = active ?: return
         val anchor = position
         val last = atEnd
-        viewModelScope.launch(io) {
+        store.writes.launch {
             try {
                 library.save(loaded.book.id, loaded.doc, anchor, last)
             } catch (e: Exception) {
@@ -155,11 +283,16 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun dismiss() {
         pendingText = null
+        editingBook = null
+        editingMark = null
         panel = null
     }
 
     fun closeBook() {
         save()
+        loadEpoch++
+        stopSearch()
+        history = JumpHistory()
         state.remove<String>("active")
         active = null
         dismiss()
@@ -168,6 +301,5 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     override fun onCleared() {
         messages.close()
-        db.close()
     }
 }

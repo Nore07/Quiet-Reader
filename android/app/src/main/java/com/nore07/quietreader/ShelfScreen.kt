@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,14 +37,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    var query by rememberSaveable { mutableStateOf("") }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var order by rememberSaveable { mutableStateOf(ShelfOrder.Recent) }
+    val categories = remember(books) { books.map { it.category }.distinct().sorted() }
+    val selected = category?.takeIf { it in categories }
+    val visible = remember(books, selected, query, order) { filterShelf(books, query, selected, order) }
+    LaunchedEffect(categories) { if (category !in categories) category = null }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("静读", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, color = colors.primary)
             Spacer(Modifier.weight(1f))
+            if (books.isNotEmpty()) IconButton(onClick = {
+                filtering = !filtering
+                if (!filtering) query = ""
+            }) {
+                Icon(if (filtering) Icons.Default.Close else Icons.Default.Search,
+                    if (filtering) "关闭书架搜索" else "搜索书架", tint = colors.onBackground)
+            }
             if (books.isNotEmpty()) IconButton(onClick = add, enabled = !model.working) {
                 Icon(Icons.Default.Add, "导入书籍", tint = colors.onBackground)
             }
@@ -53,7 +71,12 @@ fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
         if (books.isEmpty()) {
             EmptyShelf(model, add)
         } else {
-            val latest = books.firstOrNull { it.opened > 0 }
+            if (filtering) OutlinedTextField(query, { query = it.take(100) },
+                placeholder = { Text("搜索书名或作者") },
+                textStyle = LocalTextStyle.current.copy(color = colors.onBackground),
+                singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                    .padding(bottom = 12.dp).testTag("shelfQuery"))
+            val latest = if (filtering || selected != null) null else books.firstOrNull { it.opened > 0 }
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(96.dp), modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
@@ -64,19 +87,53 @@ fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
                     ContinueCard(latest) { model.open(latest.id) }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("全部书籍", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.onBackground)
-                        Spacer(Modifier.width(8.dp))
-                        Text(books.size.toString() + " 本", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (selected == null) "全部书籍" else selected.ifBlank { "未分类" },
+                                fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.onBackground,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(visible.size.toString() + " 本", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                            var sorting by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { sorting = true }) {
+                                    Text(order.label, fontSize = 13.sp)
+                                    Icon(Icons.Default.ArrowDropDown, "排序", Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                                    ShelfOrder.entries.forEach { mode ->
+                                        DropdownMenuItem(text = { Text(mode.label) }, onClick = { order = mode; sorting = false })
+                                    }
+                                }
+                            }
+                        }
+                        if (categories.any { it.isNotBlank() }) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected == null, { category = null }, label = { Text("全部") })
+                                categories.forEach { c ->
+                                    FilterChip(selected == c, { category = c }, label = { Text(c.ifBlank { "未分类" }) })
+                                }
+                            }
+                        }
+                        if (visible.isEmpty()) HintText("这个分类中没有匹配的书")
                     }
                 }
-                items(books, key = { it.id }) { book ->
-                    Column(Modifier.clip(RoundedCornerShape(6.dp)).clickable { model.open(book.id) }) {
+                items(visible, key = { it.id }) { book ->
+                    Column(Modifier.clip(RoundedCornerShape(6.dp)).combinedClickable(
+                        onClick = { model.open(book.id) }, onLongClickLabel = "整理书籍",
+                        onLongClick = { model.editBook(book) })) {
                         Cover(book, Modifier.fillMaxWidth().aspectRatio(0.71f))
                         Text(book.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onBackground,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.dp))
-                        Text(if (book.opened == 0L) "未开始" else percent(book.progress),
-                            fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        if (book.author.isNotBlank()) Text(book.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = colors.onSurfaceVariant, fontSize = 12.sp)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (book.opened == 0L) "未开始" else percent(book.progress), Modifier.weight(1f),
+                                fontSize = 12.sp, color = colors.onSurfaceVariant)
+                            IconButton(onClick = { model.editBook(book) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.MoreVert, "整理《" + book.title + "》", Modifier.size(18.dp),
+                                    tint = colors.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

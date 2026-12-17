@@ -29,9 +29,7 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
             LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.76f), state = rememberLazyListState(active)) {
                 itemsIndexed(entries) { index, c ->
                     ChoiceRow(c.title, active == index, c.depth) {
-                        model.jump(c.position)
-                        model.dismiss()
-                        model.menu = false
+                        model.navigate(c.position)
                     }
                 }
             }
@@ -48,6 +46,10 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
                 }
             }
         }
+        Panel.BookInfo -> model.editingBook?.let { BookInfoPanel(model, it) }
+        Panel.Bookmarks -> if (loaded != null) BookmarksPanel(model, loaded)
+        Panel.EditMark -> model.editingMark?.let { EditBookmarkPanel(model, it) }
+        Panel.Search -> if (loaded != null) SearchPanel(model, loaded.doc)
         Panel.Encoding -> {
             PanelTitle("文本编码", model)
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
@@ -106,5 +108,40 @@ fun AppearanceControls(model: ReaderModel) {
         OutlinedButton(onClick = { model.changeStyle(a.copy(size = a.size + 1)) }, enabled = a.size < 34) {
             Text("增大")
         }
+    }
+    Text("字体", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BookFont.entries.forEach { font ->
+            FilterChip(selected = font == a.font, onClick = { model.changeStyle(a.copy(font = font)) },
+                label = { Text(font.display) })
+        }
+    }
+    val exampleFont = when (a.font) {
+        BookFont.Sans -> androidx.compose.ui.text.font.FontFamily.SansSerif
+        BookFont.Serif -> androidx.compose.ui.text.font.FontFamily.Serif
+        BookFont.Medium -> androidx.compose.ui.text.font.FontFamily.SansSerif
+    }
+    Surface(color = MaterialTheme.colorScheme.background, shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text("风吹过渡口，夜色渐深。", fontSize = a.size.sp,
+            lineHeight = (a.size * a.leading / 100f).sp, fontFamily = exampleFont,
+            fontWeight = if (a.font == BookFont.Medium) FontWeight.Medium else FontWeight.Normal,
+            letterSpacing = (a.size * a.spacing / 100f).sp,
+            modifier = Modifier.padding(horizontal = a.margin.dp, vertical = 12.dp))
+    }
+    RangeControl("行距", a.leading, 105..225, "%") { model.changeStyle(a.copy(leading = it)) }
+    RangeControl("字距", a.spacing, 0..18, "%") { model.changeStyle(a.copy(spacing = it)) }
+    RangeControl("段距", a.paragraph, 0..32, "") { model.changeStyle(a.copy(paragraph = it)) }
+    RangeControl("边距", a.margin, 8..48, "") { model.changeStyle(a.copy(margin = it)) }
+    TextButton(onClick = { model.changeStyle(Appearance()) }) { Text("恢复默认排版与主题") }
+}
+
+@Composable
+private fun RangeControl(label: String, value: Int, range: IntRange, suffix: String, update: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontWeight = FontWeight.Medium)
+        Slider(value.toFloat(), { update(it.toInt()) }, valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.weight(1f).padding(horizontal = 14.dp))
+        Text(value.toString() + suffix, fontSize = 14.sp, modifier = Modifier.widthIn(min = 44.dp))
     }
 }

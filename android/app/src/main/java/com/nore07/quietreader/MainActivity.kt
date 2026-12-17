@@ -63,6 +63,7 @@ private fun QuietReader(model: ReaderModel) {
         when {
             model.panel != null -> model.dismiss()
             model.menu -> model.menu = false
+            model.search.hit != null -> model.stopSearch()
             else -> model.closeBook()
         }
     }
@@ -85,7 +86,8 @@ private fun QuietReader(model: ReaderModel) {
         }
         val bottom = when {
             loaded == null -> 12.dp
-            model.menu -> 164.dp
+            model.menu -> 204.dp
+            model.search.hit != null -> 90.dp
             else -> 44.dp
         }
         SnackbarHost(notices, Modifier.align(Alignment.BottomCenter)
