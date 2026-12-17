@@ -1,5 +1,8 @@
 """使用合成书籍和临时目录，覆盖 1.0.0 的数据一致性及界面回归。"""
+from contextlib import closing
+import json
 import os
+import sqlite3
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -67,25 +70,20 @@ def reopen(store):
     return restored
 
 
-def test_rename_failed_second_write_keeps_book_and_notes_joined(library, monkeypatch):
+def test_rename_failed_sql_commit_keeps_book_and_notes_joined(library):
     store, open_window = library
     seed(store, "Library")
     window = open_window()
-    write = store._atomic_write_json
-
-    def fail_notes(path, *args):
-        if path == store.term_notes_path:
-            raise OSError("模拟词条文件写入失败")
-        write(path, *args)
-
-    with monkeypatch.context() as guard:
-        guard.setattr(store, "_atomic_write_json", fail_notes)
-        ok = window.rename_shelf_category("Library", "Travel")
-        disk = reopen(store).state
-        saved = disk["books"][0]
-        assert Path(saved["path"]).is_file(), "重启时书架记录指向不存在的文件"
-        assert disk["term_notes"].get(saved["id"]), "词条未同步"
-        assert Path(saved["path"]).parent.name == ("Travel" if ok else "Library")
+    with closing(sqlite3.connect(store.path)) as conn:
+        conn.execute("""CREATE TRIGGER full_disk BEFORE INSERT ON session
+                        WHEN NEW.shelf_generation IS NOT NULL
+                        BEGIN SELECT RAISE(ABORT,'simulated full disk'); END""")
+    assert not window.rename_shelf_category("Library", "Travel")
+    disk = reopen(store).state
+    saved = disk["books"][0]
+    assert Path(saved["path"]).is_file(), "重启时书架记录指向不存在的文件"
+    assert disk["term_notes"].get(saved["id"]), "词条未同步"
+    assert Path(saved["path"]).parent.name == "Library"
 
 
 def test_move_survives_unwritable_storage(library, monkeypatch):
@@ -195,22 +193,25 @@ def test_relocation_keeps_legacy_identity_while_notes_are_busy(tmp_path, monkeyp
     copied = directory / "bookshelf" / "uncategorized" / "one.txt"
     make_book(copied)
     original_id = row["id"]
-    store = StateStore(directory)
-    store.state.update(books=[row], last_book=original_id,
-                       term_notes={original_id: [dict(term="别名", note="迁移前记录")]})
-    assert store.save()
-    read_text = Path.read_text
+    (directory / "state.json").write_text(json.dumps(dict(books=[row], last_book=original_id)))
+    notes = directory / "term_notes.json"
+    notes.write_text(json.dumps(dict(term_notes={original_id: [dict(term="别名", note="迁移前记录")]})))
+    read = Path.read_bytes
 
     def busy(path, *args, **kwargs):
-        if path == store.term_notes_path:
+        if path == notes:
             raise PermissionError("file busy")
-        return read_text(path, *args, **kwargs)
+        return read(path, *args, **kwargs)
 
     with monkeypatch.context() as guard:
-        guard.setattr(Path, "read_text", busy)
-        relocating = reopen(store)
-        assert relocating.term_notes_read_only and relocating.save()
-    restored = reopen(store)
+        guard.setattr(Path, "read_bytes", busy)
+        relocating = StateStore(directory)
+        assert relocating.term_notes_read_only and not relocating.save()
+        assert not relocating.path.exists()
+    restored = StateStore(directory)
+    assert remap_relocated_shelf_paths(restored.state, directory)
+    assert restored.save()
+    restored = StateStore(directory)
     record = restored.state["books"][0]
     assert Path(record["path"]) == copied
     assert record["id"] == original_id == restored.state["last_book"]
@@ -240,14 +241,13 @@ def test_epub_long_section_bookmark_roundtrip(library, tmp_path):
 
 
 def test_empty_notes_after_backup_recovery_stay_empty(tmp_path):
-    store = StateStore(tmp_path)
-    seed(store)
-    store.save()
-    store.term_notes_path.write_text("{", encoding="utf-8")
+    (tmp_path / "term_notes.json").write_text("{", encoding="utf-8")
+    notes = {"a": [dict(term="样本", note="旧备份")]}
+    (tmp_path / "term_notes.backup.json").write_text(json.dumps(dict(term_notes=notes)))
     recovered = StateStore(tmp_path)
-    assert recovered.state["term_notes"]
+    assert recovered.migrated and recovered.warning and recovered.state["term_notes"]
     recovered.state["term_notes"].clear()
-    recovered.save()
+    assert recovered.save()
     assert not StateStore(tmp_path).state["term_notes"], "保存空集合后旧备份再次生效"
 
 
@@ -322,3 +322,64 @@ def test_focus_zero_opacity_keeps_minimal_hit_area(library, app):
     app.processEvents()
     point = window.reader.mapTo(window, QPoint(1, 1))
     assert window.grab().toImage().pixelColor(point).alpha() == 255
+
+
+def test_annotation_changes_commit_before_the_ui_reports_success(library, tmp_path):
+    store, open_window = library
+    window = open_window()
+    path = tmp_path / "记忆.txt"
+    make_book(path)
+    row = window.add_book_paths([path])[0]
+    window._loaded(local.load_book(row["path"]))
+    key = row["id"]
+    window.add_bookmark()
+    window.set_bookmark_note(0, "笔记")
+    assert window.upsert_term_note("小树", "第一版", aliases=["小松"])
+    disk = reopen(store).state
+    assert disk["bookmarks"][key][0]["note"] == "笔记"
+    assert disk["term_notes"][key][0]["aliases"] == ["小松"]
+    with closing(sqlite3.connect(store.path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        assert not window.remove_term_note("小松")
+        window.bookmarks.setCurrentRow(0)
+        window.remove_bookmark()
+    assert window.bookmarks.count() == 1
+    assert window.get_term_notes()[0]["term"] == "小树"
+    assert window.upsert_term_note("大树", "第二版", original_term="小树", aliases=["小松"])
+    assert reopen(store).state["term_notes"][key][0]["aliases"] == ["小松", "小树"]
+    assert window.remove_term_note("大树")
+    window.remove_bookmark()
+    current = reopen(store).state
+    assert key not in current["term_notes"] and key not in current["bookmarks"]
+
+
+def test_inheriting_terms_uses_sqlite_and_rolls_back_when_locked(library, tmp_path):
+    store, open_window = library
+    window = open_window()
+    path = tmp_path / "一本书.txt"
+    make_book(path)
+    row = window.add_book_paths([path])[0]
+    window._loaded(local.load_book(row["path"]))
+    store.state["term_notes"]["other"] = [dict(term="来信", note="一封信", aliases=["书信"])]
+    assert window.save_state()
+    with closing(sqlite3.connect(store.path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        assert window.import_term_notes_from_book("other")["added"] == 0
+    assert not window.get_term_notes()
+    assert window.import_term_notes_from_book("other")["added"] == 1
+    assert reopen(store).state["term_notes"][row["id"]][0]["aliases"] == ["书信"]
+
+
+def test_storage_page_reports_migration_and_local_database(tmp_path, app):
+    from quietreader.ui.settings_page import SettingsPage
+
+    (tmp_path / "state.json").write_text('{"version":1}', encoding="utf-8")
+    store = StateStore(tmp_path)
+    page = SettingsPage(store)
+    page.retranslate("zh_CN")
+    assert page.rail_mode.text() == "SQLite"
+    assert page.storage_file_value.text() == str(store.path)
+    assert "迁移" in page.storage_mode_value.text()
+    page.retranslate("en")
+    assert "migrat" in page.storage_mode_value.text().lower()
+    page.close()

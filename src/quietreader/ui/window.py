@@ -55,7 +55,7 @@ from quietreader.ui.toast import ToastNotice
 from quietreader.persistence.store import (
     MAX_BOOKMARKS, MAX_BOOKMARK_NOTE, MAX_BOOK_RECORDS, MAX_BOOK_TITLE_OVERRIDE,
     MAX_JUMP_HISTORY, MAX_JUMP_HISTORY_BOOKS,
-    MAX_TERM_NOTES, MAX_TERM_NOTES_BYTES_MIB, MAX_TERM_TEXT,
+    MAX_TERM_NOTES, MAX_TERM_TEXT,
     normalize_term_aliases, normalize_term_note, normalize_term_text, term_name_variants,
 )
 from quietreader.library.change import ShelfChange
@@ -978,6 +978,8 @@ class MainWindow(QMainWindow):
         self._refresh_recent()
         if store.warning:
             self.set_status(store.warning)
+        elif store.migrated:
+            self.set_status("旧版书库已迁移到 SQLite，原 JSON 文件已保留。")
 
     @staticmethod
     def _label(text="", name=""):
@@ -1800,7 +1802,7 @@ class MainWindow(QMainWindow):
     def prompt_rename_shelf_book(self, book_id):
         if self.store.read_only or self.loading:
             if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+                self.set_status(self.store.warning or "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return
         record = next((item for item in self.store.state["books"] if item["id"] == book_id), None)
         if record is None:
@@ -1818,7 +1820,7 @@ class MainWindow(QMainWindow):
     def rename_shelf_book(self, book_id, name):
         if self.store.read_only or self.loading:
             if self.store.read_only:
-                self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+                self.set_status(self.store.warning or "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return False
         record = next((item for item in self.store.state["books"] if item["id"] == book_id), None)
         if record is None:
@@ -1834,7 +1836,7 @@ class MainWindow(QMainWindow):
             record.pop("title_override", None)
             restored = True
         else:
-            # This is a state.json display override; the managed book file stays untouched.
+            # Titles are stored in the catalog. The book file stays untouched.
             record["title_override"] = name
             restored = False
         display_title = display_title_for_record(record)
@@ -1863,7 +1865,7 @@ class MainWindow(QMainWindow):
 
     def create_shelf_category(self, name):
         if self.store.read_only:
-            self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+            self.set_status(self.store.warning or "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return None
         if self.loading:
             return None
@@ -1885,7 +1887,7 @@ class MainWindow(QMainWindow):
         if self.loading:
             return
         if self.store.read_only:
-            self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+            self.set_status(self.store.warning or "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return
         name, accepted = QInputDialog.getText(
             self, self.t("重命名分类"), self.t("新分类名称"), text=category,
@@ -3109,11 +3111,31 @@ class MainWindow(QMainWindow):
         self.bookmark_note_button.setEnabled(bool(records))
         self.bookmark_remove_button.setEnabled(bool(records))
 
+    def _commit_annotations(self, group, rows):
+        """Publish the change in the UI only after SQLite accepted it."""
+        if self.store.read_only:
+            self.set_status(self.store.warning)
+            return False
+        key = self.book.id
+        records = self.store.state[group]
+        previous = records.get(key)
+        if rows:
+            records[key] = rows
+        else:
+            records.pop(key, None)
+        if self.save_state():
+            return True
+        if previous is None:
+            records.pop(key, None)
+        else:
+            records[key] = previous
+        return False
+
     def add_bookmark(self):
         if not self.book:
             return
         all_records = self.store.state.setdefault("bookmarks", {})
-        records = all_records.setdefault(self.book.id, [])
+        records = all_records.get(self.book.id, [])
         section = self.book.sections[self.section_index]
         offset = self.reader.offset
         for index, record in enumerate(records):
@@ -3131,12 +3153,12 @@ class MainWindow(QMainWindow):
             note="",
             created=datetime.now(timezone.utc).isoformat(),
         ))
-        records.insert(0, record)
+        if not self._commit_annotations("bookmarks", [record, *records]):
+            return
         self._refresh_bookmarks()
         self.bookmarks.setCurrentRow(0)
         self.reading_tabs.setCurrentIndex(self._tab_bookmarks)
         self.set_status("书签已添加。")
-        self.schedule_save()
 
     def set_bookmark_note(self, index, note):
         if not self.book:
@@ -3144,10 +3166,12 @@ class MainWindow(QMainWindow):
         records = self.store.state.get("bookmarks", {}).get(self.book.id, [])
         if not 0 <= index < len(records):
             return
-        records[index]["note"] = str(note).replace("\x00", "")[:MAX_BOOKMARK_NOTE]
+        edited = list(records)
+        edited[index] = dict(records[index], note=str(note).replace("\x00", "")[:MAX_BOOKMARK_NOTE])
+        if not self._commit_annotations("bookmarks", edited):
+            return
         self._refresh_bookmarks()
         self.bookmarks.setCurrentRow(index)
-        self.schedule_save()
 
     def edit_bookmark_note(self):
         index = self.bookmarks.currentRow()
@@ -3165,11 +3189,9 @@ class MainWindow(QMainWindow):
         if not self.book or index < 0:
             return
         records = self.store.state.get("bookmarks", {}).get(self.book.id, [])
-        if index < len(records):
-            records.pop(index)
+        if index < len(records) and self._commit_annotations("bookmarks", records[:index] + records[index + 1:]):
             self._refresh_bookmarks()
             self.set_status("书签已删除。")
-            self.schedule_save()
 
     def _bookmark_activated(self, item):
         if not self.book or item is None:
@@ -3422,7 +3444,6 @@ class MainWindow(QMainWindow):
         records = deepcopy(all_records.get(self.book.id, []))
         new_key = clean_term.casefold()
         orig_key = normalize_term_text(original_term).casefold() if original_term else ""
-        is_new_term = False
 
         existing_idx = next(
             (
@@ -3517,28 +3538,11 @@ class MainWindow(QMainWindow):
             ))
             records.insert(0, record)
             status_key = "已添加词条标注：{term}"
-            is_new_term = True
 
-        candidate_records = dict(all_records)
-        candidate_records[self.book.id] = records
-        if not self.store.term_notes_fit_storage_limit(candidate_records):
-            message = (
-                "词条标注数据将超过存储容量上限（{limit} MiB），未能新增词条。"
-                if is_new_term
-                else "词条标注数据将超过存储容量上限（{limit} MiB），未保存修改。"
-            )
-            self.set_status(
-                message,
-                limit=MAX_TERM_NOTES_BYTES_MIB,
-                notify_in_focus=True,
-            )
+        if not self._commit_annotations("term_notes", records):
             return False
-
-        all_records[self.book.id] = records
-
         self._refresh_term_notes(select_term=clean_term)
         self.set_status(status_key, term=clean_term)
-        self.schedule_save()
         return True
 
     def remove_term_note(self, term: str) -> bool:
@@ -3561,12 +3565,10 @@ class MainWindow(QMainWindow):
         )
         if idx is None:
             return False
-        removed = records.pop(idx)
-        if not records:
-            all_records.pop(self.book.id, None)
+        if not self._commit_annotations("term_notes", records[:idx] + records[idx + 1:]):
+            return False
         self._refresh_term_notes()
-        self.set_status("已删除词条标注：{term}", term=removed.get("term", term))
-        self.schedule_save()
+        self.set_status("已删除词条标注：{term}", term=records[idx].get("term", term))
         return True
 
     def books_with_term_notes(self, exclude_book_id: str | None = None) -> list[dict]:
@@ -3700,69 +3702,16 @@ class MainWindow(QMainWindow):
             new_entries.append(copied)
             summary["added"] += 1
 
-        accepted_entries = new_entries
-        if accepted_entries or summary["updated"]:
-            candidate_records = dict(all_records)
-            candidate_records[self.book.id] = [*accepted_entries, *working_records]
-            if not self.store.term_notes_fit_storage_limit(candidate_records):
-                summary["storage_limit_reached"] = True
-                updated_records = dict(all_records)
-                updated_records[self.book.id] = working_records
-                if not self.store.term_notes_fit_storage_limit(updated_records):
-                    working_records = deepcopy(target_records)
-                    accepted_entries = []
-                    summary["updated"] = 0
-                else:
-                    low, high = 0, len(accepted_entries)
-                    while low < high:
-                        midpoint = (low + high + 1) // 2
-                        partial_records = dict(all_records)
-                        partial_records[self.book.id] = [
-                            *accepted_entries[:midpoint], *working_records,
-                        ]
-                        if self.store.term_notes_fit_storage_limit(partial_records):
-                            low = midpoint
-                        else:
-                            high = midpoint - 1
-                    accepted_entries = accepted_entries[:low]
-            summary["added"] = len(accepted_entries)
-
-        if accepted_entries or summary["updated"]:
-            all_records[self.book.id] = [*accepted_entries, *working_records]
+        if new_entries or summary["updated"]:
+            if not self._commit_annotations("term_notes", [*new_entries, *working_records]):
+                summary["added"] = summary["updated"] = 0
+                return summary
             self._refresh_term_notes()
-            self.schedule_save()
-        elif not target_records:
-            all_records.pop(self.book.id, None)
 
         added = summary["added"]
         updated = summary["updated"]
         skipped = summary["skipped"]
-        if summary["storage_limit_reached"]:
-            if added and updated:
-                self.set_status(
-                    "已继承 {added} 条并覆盖 {updated} 条词条标注（达到存储上限 {limit} MiB，剩余词条未新增）。",
-                    added=added, updated=updated, limit=MAX_TERM_NOTES_BYTES_MIB,
-                    notify_in_focus=True,
-                )
-            elif added:
-                self.set_status(
-                    "已继承 {added} 条词条标注（达到存储上限 {limit} MiB，剩余词条未新增）。",
-                    added=added, limit=MAX_TERM_NOTES_BYTES_MIB,
-                    notify_in_focus=True,
-                )
-            elif updated:
-                self.set_status(
-                    "已更新 {updated} 条已有词条标注；达到存储上限 {limit} MiB，未新增词条。",
-                    updated=updated, limit=MAX_TERM_NOTES_BYTES_MIB,
-                    notify_in_focus=True,
-                )
-            else:
-                self.set_status(
-                    "本次继承因存储容量上限（{limit} MiB）未能写入新词条或修改。",
-                    limit=MAX_TERM_NOTES_BYTES_MIB,
-                    notify_in_focus=True,
-                )
-        elif summary["limit_reached"]:
+        if summary["limit_reached"]:
             if added and updated:
                 self.set_status(
                     "已继承 {added} 条并覆盖 {updated} 条词条标注（已达单书 {limit} 条上限）。",
@@ -5541,7 +5490,7 @@ class MainWindow(QMainWindow):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
         if self.store.read_only:
-            self.set_status("保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
+            self.set_status(self.store.warning or "保存数据来自不支持的版本。已保护原文件，本次不会保存更改。")
             return
         if not valid_paths:
             self.set_status("拖放仅支持本地 TXT、EPUB 或 PDF 文件。")
@@ -5638,7 +5587,8 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app:
             app.removeEventFilter(self)
-        self.save_state()
+        if self.save_state():
+            self.store.refresh_backup()
         self.save_timer.stop()
         if hasattr(self, "_focus_resample_timer"):
             self._focus_resample_timer.stop()
