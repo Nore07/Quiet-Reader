@@ -33,6 +33,8 @@ Thumbs.db
 !/tests/test_runtime.py
 !/tests/test_activation.py
 !/tests/test_persistence.py
+!/tests/test_sqlite.py
+!/tests/test_migration.py
 !/tests/test_shelf_changes.py
 !/tests/test_stability.py
 /QuietReader_*.md
