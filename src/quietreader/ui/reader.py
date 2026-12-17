@@ -4,12 +4,12 @@ import re
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, Signal, QUrl
 from PySide6.QtGui import (
-    QAbstractTextDocumentLayout, QColor, QFont, QGuiApplication, QKeySequence,
+    QAbstractTextDocumentLayout, QColor, QFont, QGuiApplication, QImageIOHandler, QKeySequence,
     QPainter, QPalette, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextImageFormat, QImageReader,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QWidget
 
-from quietreader.domain.models import Settings
+from quietreader.domain.models import Section, Settings
 from quietreader.persistence.store import MAX_TERM_TEXT
 from quietreader.ui.term_notes import alias_from_selection, compile_term_matcher, find_term_spans
 from quietreader.ui.theme import colors
@@ -107,6 +107,11 @@ class PageView(QWidget):
         self.text = ""
         self._offset_map = _TextOffsetMap("")
         self.images = {}
+        self._next_section: Section | None = None
+        self.image_hint = QLabel(self)
+        self.image_hint.setObjectName("focusImageHint")
+        self.image_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.image_hint.hide()
         self._image_resources = {}
         self.image_sizes = {}
         self.links = []
@@ -140,8 +145,10 @@ class PageView(QWidget):
         self._wheel_page_accumulator = WheelPageAccumulator(self._emit_wheel_turn, self)
 
     @staticmethod
-    def _decode_section_images(document: QTextDocument, images, parent=None, resource_cache=None):
+    def _prepare_section_images(document: QTextDocument, images, parent=None, resource_cache=None, *, measure_only=False):
         loaded = {}
+        budget_edge = int(math.sqrt(16000000 / max(1, len(images or {}))))
+        edge = min(2000, max(64, budget_edge))
         for position, payload in (images or {}).items():
             data = QBuffer(parent)
             data.setData(QByteArray(payload))
@@ -152,25 +159,32 @@ class PageView(QWidget):
                 data.deleteLater()
                 raise ValueError("Unsupported or oversized book image")
             reader.setAutoTransform(True)
-            budget_edge = int(math.sqrt(16000000 / max(1, len(images or {}))))
-            edge = min(2000, max(64, budget_edge))
-            reader.setScaledSize(size.scaled(edge, edge, Qt.AspectRatioMode.KeepAspectRatio))
+            scaled = size.scaled(edge, edge, Qt.AspectRatioMode.KeepAspectRatio)
+            name = QUrl(f"quietreader-image:{position}")
+            if measure_only:
+                # QTextImageFormat gets explicit dimensions. Pagination needs no pixels.
+                if reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90:
+                    scaled.transpose()
+                loaded[position] = (name, scaled)
+                data.deleteLater()
+                continue
+            reader.setScaledSize(scaled)
             image = reader.read()
             data.deleteLater()
             if image.isNull():
                 raise ValueError("Cannot decode book image")
-            name = QUrl(f"quietreader-image:{position}")
             document.addResource(QTextDocument.ResourceType.ImageResource, name, image)
             loaded[position] = (name, image.size())
             if resource_cache is not None:
                 resource_cache[position] = image
         return loaded
 
-    def set_text(self, text: str, offset=0, images=None, links=None, formats=None):
+    def set_text(self, text: str, offset=0, images=None, links=None, formats=None, *, next_section=None):
         self._resize_reflow_timer.stop()
         self._clear_reflow_anchor_marker()
         self.clear_term_hover()
         self.text = text
+        self._next_section = next_section
         self._offset_map = _TextOffsetMap(text)
         self.offset = max(0, min(len(text), offset))
         previous = self.document
@@ -184,7 +198,7 @@ class PageView(QWidget):
         self._search_match_starts = []
         self.active_search_match = None
         self._image_resources = {}
-        self.images = self._decode_section_images(
+        self.images = self._prepare_section_images(
             self.document, images, self, self._image_resources,
         )
         self.selection = QTextCursor(self.document)
@@ -218,6 +232,15 @@ class PageView(QWidget):
         self._term_notes, self._term_pattern, self._term_lookup = compile_term_matcher(records)
         self._rebuild_term_spans()
         self.update()
+
+    def term_names(self, name: str) -> tuple[str, ...]:
+        record = self._term_lookup.get(name.casefold())
+        return (record["term"], *record["aliases"]) if record else ()
+
+    def term_search_label(self, name: str) -> str:
+        names = self.term_names(name)
+        text = "搜索“{term}”及其别名" if len(names) > 1 else "在全书搜索：“{term}”"
+        return tr(text, self.settings.language, term=names[0] if names else name)
 
     def _rebuild_term_spans(self):
         spans = find_term_spans(self.text, self._term_pattern, self._term_lookup)
@@ -595,6 +618,7 @@ class PageView(QWidget):
         else:
             self._clear_reflow_anchor_marker()
         self._layout_size = (width, self.page_height)
+        self._sync_image_hint()
         self.update()
         self.reflowed.emit()
 
@@ -641,7 +665,7 @@ class PageView(QWidget):
             doc.setPlainText(section.text)
             offset_map = _TextOffsetMap(section.text)
             try:
-                loaded_images = self._decode_section_images(doc, section.images)
+                loaded_images = self._prepare_section_images(doc, section.images, measure_only=True)
             except ValueError:
                 loaded_images = {}
             computed_offsets, _ = self._layout_document_pages(
@@ -661,12 +685,48 @@ class PageView(QWidget):
         page_0 = min(len(page_offsets) - 1, max(0, bisect_right(page_offsets, clamped) - 1))
         return page_0 + 1
 
+    def _next_page_has_image(self) -> bool:
+        page = self.page + 1
+        if page < self.page_count:
+            start = self.page_offsets[page]
+            end = self.page_offsets[page + 1] if page + 1 < self.page_count else len(self.text)
+            return any(start <= offset < end for offset in self.images)
+        section = self._next_section
+        if not section or not section.images:
+            return False
+        first = min(section.images)
+        return first == 0 or self.page_for_section_offset(section, first) == 1
+
+    def _sync_image_hint(self):
+        if not self.focus_mode or not self._next_page_has_image():
+            self.image_hint.hide()
+            return
+
+        # Keep the hint outside the text document so it cannot change pagination.
+        pad = self.settings.padding
+        palette = colors(self.settings.theme, self._active_focus_background())
+        ink = QColor(self.settings.text_color or palette["ink"])
+        hint = self.image_hint
+        hint.setText(tr("下页有插画", self.settings.language))
+        hint.setStyleSheet(
+            f"color: rgba({ink.red()}, {ink.green()}, {ink.blue()}, 82%);"
+            f"font-size: {min(12, max(9, pad - 3))}px; background: transparent;"
+        )
+        hint.adjustSize()
+        y = self.height() - hint.height() - max(0, (pad - hint.height()) // 2)
+        if y < pad + self.page_height:
+            # Very short Focus windows may only have room in the top margin.
+            y = max(0, (pad - hint.height()) // 2)
+        hint.move(max(0, self.width() - pad - hint.width()), y)
+        hint.show()
+
     def go_page(self, page):
         self.clear_term_hover()
         self._clear_reflow_anchor_marker()
         self.page = max(0, min(self.page_count - 1, page))
         self.offset = self.page_offsets[self.page]
         self.selection.clearSelection()
+        self._sync_image_hint()
         self.update()
 
     def resizeEvent(self, event):
@@ -748,7 +808,7 @@ class PageView(QWidget):
         painter.restore()
 
     def wheelEvent(self, event):
-        self._wheel_page_accumulator.handle(event)
+        self._wheel_page_accumulator.handle(event, pause_before_next=not self.image_hint.isHidden())
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -881,6 +941,7 @@ class PageView(QWidget):
         action = menu.addAction(tr("复制选中文字", lang), self.copy)
         action.setEnabled(self.selection.hasSelection())
         if self.text:
+            search_term = None
             if self.selection.hasSelection():
                 raw_selected = self.selection.selectedText().replace("\u2029", "\n")
                 collapsed = " ".join(raw_selected.replace("\x00", "").split())
@@ -889,6 +950,8 @@ class PageView(QWidget):
                     label = tr("编辑词条标注…" if exists else "添加词条标注…", lang)
                     menu.addSeparator()
                     menu.addAction(label, lambda t=collapsed: self.term_note_requested.emit(t))
+                    if exists:
+                        search_term = self._term_lookup[collapsed.casefold()]["term"]
                     if self._term_notes and not exists and alias_from_selection(collapsed):
                         menu.addAction(
                             tr("添加为已有词条的别名…", lang),
@@ -903,11 +966,12 @@ class PageView(QWidget):
                         tr("编辑词条标注：“{term}”", lang, term=term),
                         lambda t=term: self.term_note_requested.emit(t),
                     )
-                    if not self.focus_mode:
-                        menu.addAction(
-                            tr("在全书搜索：“{term}”", lang, term=term),
-                            lambda t=term: self.term_search_requested.emit(t),
-                        )
+                    search_term = term
+            if search_term and not self.focus_mode:
+                menu.addAction(
+                    self.term_search_label(search_term),
+                    lambda t=search_term: self.term_search_requested.emit(t),
+                )
         if self.focus_mode:
             menu.addSeparator()
             menu.addAction(tr("重新采样背景色", lang), self.resample_requested.emit)
@@ -951,7 +1015,8 @@ class PageView(QWidget):
         elif event.matches(QKeySequence.StandardKey.Copy):
             self.copy()
         elif sequence == self.settings.next_key:
-            self.turned.emit(1)
+            if not event.isAutoRepeat() or self.image_hint.isHidden():
+                self.turned.emit(1)
         elif sequence == self.settings.previous_key:
             self.turned.emit(-1)
         elif sequence == self.settings.next_chapter_key:

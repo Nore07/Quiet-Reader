@@ -171,11 +171,13 @@ class BookSearchSignals(QObject):
 
 
 class BookSearchTask(QRunnable):
-    def __init__(self, generation, book_id, query, section_texts, reference, navigate, anchor, cancel_event):
+    def __init__(self, generation, book_id, query, section_texts, reference, navigate, anchor, cancel_event,
+                 *, term_names=()):
         super().__init__()
         self.generation = generation
         self.book_id = book_id
         self.query = query
+        self.term_names = term_names
         self.section_texts = section_texts
         self.reference = reference
         self.navigate = navigate
@@ -185,7 +187,9 @@ class BookSearchTask(QRunnable):
 
     def run(self):
         try:
-            pattern = re.compile(re.escape(self.query), re.IGNORECASE)
+            # Prefer the longest name at a position and count each occurrence once.
+            names = sorted(self.term_names, key=len, reverse=True) or [self.query]
+            pattern = re.compile("|".join(map(re.escape, names)), re.IGNORECASE)
             matches = []
             section_ranges = {}
             chosen = None
@@ -884,8 +888,9 @@ class MainWindow(QMainWindow):
         self._moyu_auto_hidden = False
         self._moyu_auto_hide_armed = False
         self._moyu_menu_open = False
-        self.sidebar_collapsed = False
-        self._user_sidebar_collapsed = False
+        # Effective visibility can change during search and narrow layouts.
+        # Only a manual toggle updates the preference kept in settings.
+        self.sidebar_collapsed = self.settings.sidebar_collapsed
         self._was_narrow = False
         self._shelf_actions_in_narrow = False
         self._pre_settings_page = None
@@ -907,6 +912,7 @@ class MainWindow(QMainWindow):
         self._forward_history: list[tuple[int, int]] = []
         self._max_jump_history = MAX_JUMP_HISTORY
         self._search_active = False
+        self._search_term_names: tuple[str, ...] = ()
         self._inline_search = False
         self._search_return_tab = 0
         self._last_sidebar_tab_index = 0
@@ -924,6 +930,7 @@ class MainWindow(QMainWindow):
         self._save_failure = ""
         self._status_pinned = False
         self._toast_status_source = None
+        self._alias_undo: tuple[str, dict] | None = None
         self.tray = None
         self.hotkey = None
         self.emergency_hotkey = None
@@ -1289,6 +1296,8 @@ class MainWindow(QMainWindow):
         bookmark_layout.setSpacing(6)
         self.bookmarks = QListWidget()
         self.bookmarks.setAccessibleName("书签与笔记")
+        self.bookmarks.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.bookmarks.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.bookmarks.itemActivated.connect(self._bookmark_activated)
         self.bookmarks.itemClicked.connect(self._bookmark_activated)
         bookmark_layout.addWidget(self.bookmarks, 1)
@@ -1468,6 +1477,10 @@ class MainWindow(QMainWindow):
         self.search_input.previous_requested.connect(self.find_previous_match)
         self.search_input.close_requested.connect(self.close_book_search)
         search_input_layout.addWidget(self.search_input, 1)
+        self.search_alias_label = QLabel(self.search_bar)
+        self.search_alias_label.setObjectName("sidebarSearchCount")
+        self.search_alias_label.hide()
+        search_input_layout.addWidget(self.search_alias_label)
         self.search_rows.addLayout(search_input_layout)
 
         search_controls_layout = QHBoxLayout()
@@ -1695,7 +1708,7 @@ class MainWindow(QMainWindow):
         self.settings_shortcut = QShortcut(QKeySequence("Ctrl+,"), self)
         self.settings_shortcut.activated.connect(self.show_settings)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
-        self.search_shortcut.activated.connect(self.open_book_search)
+        self.search_shortcut.activated.connect(self._find_on_current_page)
         self.jump_back_shortcut = QShortcut(QKeySequence("Alt+Left"), self)
         self.jump_back_shortcut.setAutoRepeat(False)
         self.jump_back_shortcut.activated.connect(self.jump_back)
@@ -2414,7 +2427,10 @@ class MainWindow(QMainWindow):
         self.chapter_title.setProperty("translation_source", None)
         self._update_header_crumb()
         self._select_toc_target(index, offset)
-        self.reader.set_text(section.text, offset, section.images, section.links, section.formats)
+        following = self.book.sections[index + 1] if index + 1 < len(self.book.sections) else None
+        self.reader.set_text(
+            section.text, offset, section.images, section.links, section.formats, next_section=following,
+        )
         if self.moyu_mode:
             self._refresh_moyu_sentence(offset)
         self._sync_reader_search_highlights()
@@ -2605,7 +2621,25 @@ class MainWindow(QMainWindow):
                 self.search_results.hide()
             self.reader.setFocus()
 
-    def open_book_search(self, focus_input=True, *, initial_query: str | None = None):
+    def _find_on_current_page(self):
+        if self.focus_mode or self.moyu_mode or self._shortcut_capture_active:
+            return
+        page = self.main_pages.currentWidget()
+        if page is self.shelf:
+            self.shelf.search_input.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            self.shelf.search_input.selectAll()
+        elif page is self.reader_page:
+            self.open_book_search()
+
+    def _set_search_term_names(self, names: tuple[str, ...] = ()):
+        # Keep the scope separate from the editable query so typing is always literal.
+        self._search_term_names = names
+        self.search_alias_label.setText(self.t("含别名"))
+        self.search_alias_label.setVisible(len(names) > 1)
+        self.search_alias_label.setToolTip("\n".join(names))
+        self.search_input.setAccessibleDescription(self.t("含别名") if len(names) > 1 else "")
+
+    def open_book_search(self, focus_input=True, *, initial_query: str | None = None, term_names=()):
         if self.focus_mode or self.moyu_mode or not self.book:
             return
         self._hide_term_hover()
@@ -2635,6 +2669,7 @@ class MainWindow(QMainWindow):
         self._sync_sidebar_toggle_visual()
         self._sync_page_navigation()
         self._sync_search_bar_responsive()
+        self._set_search_term_names(term_names)
         anchor_override = None
         navigate_now = False
         if isinstance(initial_query, str) and initial_query.strip():
@@ -2667,12 +2702,14 @@ class MainWindow(QMainWindow):
         cleaned = (query or "").strip()
         if not cleaned or self.focus_mode or self.moyu_mode or not self.book:
             return
-        self.open_book_search(focus_input=True, initial_query=cleaned)
+        names = self.reader.term_names(cleaned)
+        self.open_book_search(initial_query=names[0] if names else cleaned, term_names=names)
 
     def close_book_search(self, checked=False, *, focus_reader=True, clear_query=False):
         self._invalidate_book_search_requests()
         was_active = self._search_active
         self._search_active = False
+        self._set_search_term_names()
         self._search_matches = []
         self._search_section_match_ranges = {}
         self._search_index = -1
@@ -2699,7 +2736,7 @@ class MainWindow(QMainWindow):
             self.reading_tabs.setCurrentIndex(self._search_return_tab)
         if was_active:
             self.sidebar_collapsed = (
-                self.width() < NARROW_BREAKPOINT or self._user_sidebar_collapsed
+                self.width() < NARROW_BREAKPOINT or self.settings.sidebar_collapsed
             )
             self._sync_sidebar_toggle_visual()
         if hasattr(self, "reader"):
@@ -2710,6 +2747,8 @@ class MainWindow(QMainWindow):
             self.reader.setFocus()
 
     def _on_book_search_changed(self, _text: str):
+        if self._search_term_names:
+            self._set_search_term_names()
         if not self._search_active or not self.book:
             return
         self._schedule_book_search(navigate=True, debounce=True)
@@ -2786,7 +2825,7 @@ class MainWindow(QMainWindow):
         self._book_search_cancel_event = cancel_event
         task = BookSearchTask(
             generation, book_id, query, section_texts, reference,
-            navigate, anchor, cancel_event,
+            navigate, anchor, cancel_event, term_names=self._search_term_names,
         )
         task.signals.completed.connect(self._book_search_completed)
         task.signals.failed.connect(self._book_search_failed)
@@ -3283,6 +3322,17 @@ class MainWindow(QMainWindow):
     def _chapter_activated(self, item):
         self._activate_navigation_item(item)
 
+    def _bookmark_excerpt(self, section, offset):
+        # Use the same Python text offset as bookmark navigation, independent of pagination.
+        start = max(0, min(offset, len(section.text)))
+        sample = section.text[start:start + 160]
+        if not sample.strip():
+            sample = section.text[max(0, start - 160):start]
+        text = sample.replace("\ufffc", " ").strip()
+        if not text:
+            return self.t("图片页" if "\ufffc" in sample else "暂无正文")
+        return " ".join(text.splitlines()[0].split())
+
     def _refresh_bookmarks(self):
         self.bookmarks.clear()
         if not self.book:
@@ -3290,10 +3340,17 @@ class MainWindow(QMainWindow):
             self.bookmark_remove_button.setEnabled(False)
             return
         records = self.store.state.get("bookmarks", {}).get(self.book.id, [])
+        sections = {s.id: s for s in self.book.sections} if records else {}
         for index, record in enumerate(records):
-            title = self.t("书签名称：{label}", label=record["label"])
-            note = record.get("note", "")
-            item = QListWidgetItem(title + (f"\n{note}" if note else ""))
+            section = sections.get(record["section_id"])
+            title = (section.title if section else record["label"]) or self.book.title
+            title = " ".join(title.split())
+            detail = record.get("note", "").strip()
+            if not detail:
+                detail = (self._bookmark_excerpt(section, record["offset"]) if section
+                          else self.t("书签目标不可用。"))
+            item = QListWidgetItem(title + "\n" + " ".join(detail.split()))
+            item.setToolTip("<qt>" + html_escape(title + "\n" + detail).replace("\n", "<br>") + "</qt>")
             item.setData(Qt.ItemDataRole.UserRole, index)
             self.bookmarks.addItem(item)
         self.bookmark_note_button.setEnabled(bool(records))
@@ -3337,7 +3394,7 @@ class MainWindow(QMainWindow):
         record = asdict(Bookmark(
             section_id=section.id,
             offset=offset,
-            label=f"{section.title} · {self.t('第 {page} 页', page=self.reader.page + 1)}",
+            label=section.title,
             note="",
             created=datetime.now(timezone.utc).isoformat(),
         ))
@@ -3506,6 +3563,10 @@ class MainWindow(QMainWindow):
     def _refresh_term_notes(self, select_term: str | None = None):
         if not hasattr(self, "term_notes_list"):
             return
+        if self._alias_undo and not self._can_undo_term_alias():
+            self._alias_undo = None
+            if self._toast_status_source and self._toast_status_source[-1] == self._undo_term_alias:
+                self.toast.dismiss()
         previous_term = select_term
         if previous_term is None:
             current_item = self.term_notes_list.currentItem()
@@ -3525,6 +3586,15 @@ class MainWindow(QMainWindow):
             return
         records = self.store.state.get("term_notes", {}).get(self.book.id, [])
         self.reader.set_term_notes(records)
+        if self._search_term_names:
+            names = self.reader.term_names(self._search_term_names[0])
+            if names != self._search_term_names:
+                self._set_search_term_names(names)
+                if names and names[0] != self.search_input.text():
+                    self.search_input.blockSignals(True)
+                    self.search_input.setText(names[0])
+                    self.search_input.blockSignals(False)
+                self._run_book_search(navigate=False, anchor=(self.section_index, self.reader.offset))
         if hasattr(self, "moyu_strip"):
             self.moyu_strip.set_term_notes(records)
         tip_hint = self.t("双击在全书搜索此词条")
@@ -3538,7 +3608,8 @@ class MainWindow(QMainWindow):
             item.setData(Qt.ItemDataRole.UserRole, term)
             item.setData(Qt.ItemDataRole.UserRole + 1, " ".join(note.split()))
             alias_tip = tr("别名：{aliases}", self.settings.language, aliases="、".join(aliases)) if aliases else ""
-            item.setToolTip("\n".join(part for part in (term, alias_tip, note, tip_hint) if part))
+            hint = self.t("双击搜索此词条及其别名") if aliases else tip_hint
+            item.setToolTip("\n".join(part for part in (term, alias_tip, note, hint) if part))
             self.term_notes_list.addItem(item)
             if previous_term and previous_term.casefold() in {
                 name.casefold() for name in term_name_variants(record)
@@ -3763,8 +3834,35 @@ class MainWindow(QMainWindow):
         if not self._commit_annotations("term_notes", records):
             return False
         self._refresh_term_notes(select_term=term)
-        self.set_status("已将“{alias}”添加为“{term}”的别名。", alias=alias, term=term, notify_in_focus=True)
+        self._alias_undo = (self.book.id, deepcopy(records[target]))
+        self.set_status(
+            "已将“{alias}”添加为“{term}”的别名。", alias=alias, term=term, notify_in_focus=True,
+            toast_action_text="撤销", toast_action=self._undo_term_alias,
+        )
         return True
+
+    def _can_undo_term_alias(self) -> bool:
+        if not self._alias_undo or not self.book:
+            return False
+        book_id, saved = self._alias_undo
+        return self.book.id == book_id and saved in self.get_term_notes()
+
+    def _undo_term_alias(self):
+        # Only the exact, still-current row may lose its newly appended alias.
+        if not self._can_undo_term_alias():
+            return
+        _, saved = self._alias_undo
+        self._alias_undo = None
+        if self.store.read_only or self.store.term_notes_read_only:
+            self.set_status(self._term_notes_read_only_warning(), notify_in_focus=True)
+            return
+        records = self.get_term_notes()
+        aliases = saved["aliases"]
+        records[records.index(saved)] = {**saved, "aliases": aliases[:-1]}
+        if not self._commit_annotations("term_notes", records):
+            return
+        self._refresh_term_notes(select_term=saved["term"])
+        self.set_status("已撤销添加别名“{alias}”。", alias=aliases[-1], notify_in_focus=True)
 
     def remove_term_note(self, term: str) -> bool:
         if not self.book:
@@ -4139,7 +4237,7 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction(self.t("编辑词条标注：“{term}”", term=term), lambda t=term: self.open_term_note_dialog(t))
         if not self.focus_mode:
-            menu.addAction(self.t("在全书搜索：“{term}”", term=term), lambda t=term: self.search_in_book(t))
+            menu.addAction(self.reader.term_search_label(term), lambda t=term: self.search_in_book(t))
         menu.addSeparator()
         menu.addAction(self.t("删除"), lambda t=term: self.remove_term_note(t))
         menu.exec(self.term_notes_list.viewport().mapToGlobal(pos))
@@ -4246,7 +4344,7 @@ class MainWindow(QMainWindow):
         refocus = self.search_input.hasFocus() and inline != self._inline_search
         if is_narrow != self._was_narrow:
             self._was_narrow = is_narrow
-            self.sidebar_collapsed = is_narrow or (self._user_sidebar_collapsed and not search_tab)
+            self.sidebar_collapsed = is_narrow or (self.settings.sidebar_collapsed and not search_tab)
             self._sync_sidebar_toggle_visual()
         if inline and not self.sidebar_collapsed:
             self.sidebar_collapsed = True
@@ -4321,8 +4419,8 @@ class MainWindow(QMainWindow):
         if self._inline_search:
             self.close_book_search(focus_reader=False)
         self.sidebar_collapsed = not self.sidebar_collapsed
-        if self.width() >= NARROW_BREAKPOINT:
-            self._user_sidebar_collapsed = self.sidebar_collapsed
+        self.settings.sidebar_collapsed = self.sidebar_collapsed
+        self.schedule_save()
         self._update_sidebar_toggle()
 
     def show_reading_page(self, checked=False):
@@ -4976,10 +5074,15 @@ class MainWindow(QMainWindow):
             self.reading_tabs.setTabText(index, self.t(source))
         if hasattr(self, "toc_filter"):
             self.toc_filter.setPlaceholderText(self.t("筛选目录…"))
+        if self.bookmarks.count():
+            row = self.bookmarks.currentRow()
+            self._refresh_bookmarks()
+            self.bookmarks.setCurrentRow(row)
         if hasattr(self, "term_notes_filter"):
             self.term_notes_filter.setPlaceholderText(self.t("筛选词条…"))
             self._refresh_term_notes()
         if hasattr(self, "search_input"):
+            self._set_search_term_names(self._search_term_names)
             self.search_input.setPlaceholderText(self.t("搜索全书内容…"))
             self._set_search_results_state(self.search_input.text())
             if self._search_active and self.search_input.text() and not self._search_matches:
