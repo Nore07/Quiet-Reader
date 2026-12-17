@@ -5,6 +5,7 @@ QuietReader 自编代码采用 Apache-2.0 许可，完整文本见仓库根目�
 | 组件 | 用途 | 上游许可证 / 依据 |
 | --- | --- | --- |
 | CPython 3.12.10 | 冻结应用运行时 | PSF-2.0，许可文本随软件包提供；见 [CPython 上游](https://github.com/python/cpython/tree/v3.12.10) |
+| SQLite 3.49.1 | 本地书库和备份 | 使用 CPython 随附的 `sqlite3` 模块与动态库，见 [SQLite 项目](https://sqlite.org/) |
 | PySide6 Essentials 6.12.0 / shiboken6 6.12.0 | 桌面窗口与文字布局 | 上游元数据为 `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`；本发行包按 LGPL-3.0-only 选项提供动态库，见 [Qt for Python 许可说明](https://doc.qt.io/qtforpython-6/licenses.html) |
 | PySide6-Pdf 6.12.0.140 / Qt PDF | PDF 文字提取与页面渲染 | PySide6-Pdf 动态库按 LGPL-3.0-only 选项提供；Qt PDF 按 LGPL-3.0 或 GPL-2.0 提供，并包含 PDFium（BSD）及其第三方组件。发行时保留 PySide6-Pdf wheel 和 Qt PDF 随附的许可文件，见 [Qt for Python 许可说明](https://doc.qt.io/qtforpython-6/licenses.html) 与 [Qt PDF 许可说明](https://doc.qt.io/qt-6/qtpdf-licensing.html) |
 | charset-normalizer 3.5.2 | 文本编码识别 | MIT，见 [上游项目](https://github.com/jawah/charset_normalizer) |

@@ -62,7 +62,7 @@ Click `Aa` in the reading toolbar to change the theme, font, font size, line hei
 
 ### Configuration
 
-Click the gear or press `Ctrl+,` to open Configuration. Use the left pane to switch between sections. Changes are saved automatically. **Data & storage** shows the current data directory and state file path.
+Click the gear or press `Ctrl+,` to open Configuration. Use the left pane to switch between sections. Changes are saved automatically. **Data & storage** shows the current data directory and SQLite database path.
 
 <details>
 <summary>Show configuration screenshots</summary>
@@ -155,15 +155,22 @@ To open a local book directly:
 
 QuietReader supports TXT, unencrypted reflowable EPUB and PDF up to 64 MiB per file. PDFs may have up to 4,096 pages. Password-protected PDFs and files the bundled Qt PDF engine cannot read are unsupported. Each PDF page is extracted as text or rendered as an image. Scanned pages are not OCR-processed.
 
-Preferences and books are stored in a `data` folder under the reader root. For source runs, this is `data\` under the repository root. For a release, it is `data\` beside `QuietReader.exe`. Configuration, reading positions, and bookmarks are in `data\state.json`; imported book copies are under `data\bookshelf\uncategorized\` or `data\bookshelf\<category>\`. The on-disk names `bookshelf` and `uncategorized` are English; the interface still translates the labels according to the selected language.
+### Library storage and upgrades
 
-Term notes and aliases are stored separately in `data\term_notes.json`. Book paths, bookmarks and notes are stored in plain text. Backups and damaged copies may retain previous records. Exit the app and back up the entire data folder before upgrading. Under Configuration → Data & storage, Copy diagnostics includes just versions, counts and read-only status.
+Starting with 1.1.0, `data\quietreader.sqlite3` stores the catalog, preferences, reading positions, bookmarks, navigation history, term notes and aliases. Imported books remain in `data\bookshelf\uncategorized\` or `data\bookshelf\<category>\`. The database snapshot `quietreader.backup.sqlite3` can lag behind the live database and does not contain book files.
 
-As of 1.0.1 the catalog is no longer limited to 500 books. Re-add unlisted copies from the bookshelf folder. Batch imports can be cancelled. Moving a book or renaming a category keeps its reading data together. If a known copy has changed, restore the original or import the new book from another folder to avoid mixing notes.
+1. **Before updating**, quit the reader completely, including the system tray, and back up the entire `data` folder or custom data directory. The default folder is under the repository root for source runs and beside `QuietReader.exe` for packaged builds.
+2. **Setup** can upgrade in place. For a **portable** upgrade, extract to a new folder and copy the entire old `data` folder next to the new executable before launching. If you use `--data-dir <directory>`, keep using the same directory.
+3. **On first launch**, QuietReader reads the old `state.json`, embedded notes and `term_notes.json`. It builds a temporary database, reopens it and checks the records before switching to SQLite. The original books and JSON files remain in place. Future changes go to SQLite only. Do not reopen the upgraded library with an older reader.
+4. **Check the migration** under Configuration → Data & storage. Open the most recently read book and check the position, bookmarks and term notes. If the reader reports that it used a backup, recent changes may be missing from that snapshot.
 
-The source version and release use their own root-level `data` folders and do not synchronize by default. To share data between them, pass the same `--data-dir <directory>` to both. On first use of the default path, if the target `data` folder is empty, data from the previous `%LOCALAPPDATA%\QuietReader\QuietReader\` location is copied there; the old directory is retained. Keep the release's `data` folder when updating. If you extract a release to a new directory, copy the old `data` folder alongside the new `QuietReader.exe`.
+When a legacy JSON file is missing or has invalid syntax, the reader tries its backup and reports when it uses that copy. If a legacy file uses an unsupported version, a single JSON file exceeds 64 MiB, or migration cannot finish safely, the reader preserves the originals and opens in read-only mode. Quit, check that all files have finished copying, check write permissions and free space, then restart. If the database is missing or damaged, the reader can display a usable backup in read-only mode. Save a separate copy of the entire directory before attempting recovery to avoid replacing newer progress with older data.
 
-When a copied `data` folder is used from a new application directory, startup checks whether saved bookshelf records still point to the previous location. If the matching book files exist under the new `data\bookshelf`, QuietReader updates paths and keeps existing IDs while retaining reading progress, bookmarks, term notes, navigation history and recent books. Back up `data` before relocating it. Records are left unchanged when a matching file cannot be found. The old data is preserved.
+On first use of an empty default directory the reader can still copy data from `%LOCALAPPDATA%\QuietReader\QuietReader\`, preserving the original directory. After relocation, QuietReader updates paths for matching books and retains their original IDs. Missing books keep their records. Re-add copies removed from the catalog by older versions from the bookshelf folder.
+
+The database, old JSON files and backups are unencrypted and may contain book titles, paths and notes. When reporting an issue, use Copy diagnostics in Configuration → Data & storage to avoid sharing private reading data.
+
+As of 1.0.1 the catalog is no longer limited to 500 books. Batch imports can be cancelled. Moving a book or renaming a category keeps its reading data together. If a known copy has changed, restore the original or import the new book from another folder to avoid mixing notes.
 
 ## Contributing
 

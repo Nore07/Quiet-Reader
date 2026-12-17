@@ -1,5 +1,36 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.1.0] — 2026-12-17
+
+### 简体中文
+
+QuietReader 1.1.0 将本地书库迁入 SQLite。书籍文件继续保存在原书架目录。
+
+- 首次打开旧书库时，自动迁移书籍记录、阅读进度、书签和笔记、词条及别名、阅读历史和设置。程序会重新打开临时数据库核对内容，通过后才启用新库。旧 JSON 会保留。
+- 进度和标注变更在同一事务中保存。保存进度时跳过未变化的词条。数据库快照保存在 `quietreader.backup.sqlite3`，快照可能稍早于主库。
+- 迁移时发现无法匹配的词条文件、数据被占用或来源发生变化，会停止写入并提示重试。主库损坏或丢失时，有可用的数据库备份就只读打开备份。
+- 迁移旧目录或搬动便携书库时沿用原书籍 ID，同名书籍可保留各自的进度和标注。「配置 → 数据与存储」显示数据库路径和迁移状态。
+
+升级前请完全退出程序并备份整个 `data` 或自定义数据目录。安装版可原地升级。便携版请解压到新目录，在首次启动前复制完整的旧 `data`。新记录只写入 SQLite，请勿再用旧版本打开同一目录。两个 Windows x64 软件包均未签名。
+
+### English
+
+QuietReader 1.1.0 moves the local library to SQLite. Book files stay in the bookshelf folder.
+
+- The first launch migrates book records, positions, bookmarks and notes, terms and aliases, navigation history and preferences. QuietReader reopens the temporary database and checks its contents before switching over. Original JSON files are retained.
+- Changes to progress and annotations commit in one transaction. Progress saves skip unchanged term notes. The snapshot in `quietreader.backup.sqlite3` may lag behind the live database.
+- If source files change during conversion, are locked or cannot be matched, the reader stops writing and prompts you to retry. A usable database backup opens read-only if the live database is missing or damaged.
+- Relocating a library keeps book IDs and their associated progress and notes. Configuration → Data & storage shows the database path and migration status.
+
+Quit completely and back up the entire `data` folder or custom directory before upgrading. Setup can upgrade in place. For portable upgrades, extract to a new folder and copy the complete old `data` directory before the first launch. New changes go to SQLite only. Do not open the upgraded directory with an older version. Both Windows x64 packages are unsigned.
+
+### SHA-256
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.1.0-Windows-x64.zip` | `650db50d3b7207732cf9ac05c188741e17ebf77343a33e8204294f4749eeb957` |
+| `QuietReader-Setup-1.1.0-x64.exe` | `60c284c39c4eeb52b2d0e9448f58a5b448453a6af257c3a6a8eba4b441fd7d4e` |
+
 ## [1.0.1] — 2026-12-16
 
 ### 简体中文
