@@ -4,6 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -147,3 +148,105 @@ def test_wide_page_centers_text_without_changing_reading_position(window, tmp_pa
     assert view.offset == 78
     assert window.grip.isVisible()
     assert view.width() < window.width() - window.sidebar.width()
+
+
+def wait_for_search(window):
+    for _ in range(120):
+        if window._book_search_request is None and window._book_search_cancel_event is None:
+            return
+        QTest.qWait(20)
+    pytest.fail("Book search did not finish")
+
+
+def test_narrow_search_preserves_page_width_and_selected_result(window, tmp_path):
+    window.resize(380, 480)
+    open_sample(window, tmp_path)
+    width = window.reader.width()
+    window.open_book_search(initial_query="长椅")
+    wait_for_search(window)
+    QTest.qWait(220)
+    assert window.reader.width() == width
+    assert not window.sidebar.isVisible()
+    assert window.search_count_label.isVisible() and fits(window.search_count_label)
+    assert window.search_preview.isVisible() and "长椅" in window.search_preview.text()
+    assert window.search_input.hasFocus() and not window.search_results.isVisible()
+    assert fits(window.page_label) and fits(window.footer_book_progress)
+    QTest.keyClick(window.search_input, Qt.Key.Key_Return)
+    assert window._search_index == 1
+    window.search_list_button.click()
+    QTest.qWait(30)
+    results = window.search_results
+    assert results.isVisible() and results.width() == width
+    target = window.search_result_model.index(2, 0)
+    results.scrollTo(target)
+    QTest.mouseClick(results.viewport(), Qt.MouseButton.LeftButton, pos=results.visualRect(target).center())
+    assert window._search_index == 2 and not results.isVisible()
+    window.search_input.setFocus()
+    window.resize(900, 660)
+    QTest.qWait(240)
+    assert window.sidebar.isVisible() and results.isVisible()
+    assert results.currentIndex() == target and window.search_input.hasFocus()
+    window.resize(380, 480)
+    QTest.qWait(240)
+    assert window.search_input.text() == "长椅" and window._search_index == 2
+    assert not results.isVisible() and window.reader.width() == width
+    QTest.keyClick(window.search_input, Qt.Key.Key_Escape)
+    assert not window.search_bar.isVisible() and not window.sidebar.isVisible()
+
+
+def test_resizing_tracks_the_selected_match_until_the_reader_turns_a_page(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.open_book_search(initial_query="列车")
+    wait_for_search(window)
+    window._go_to_search_match(26)
+    _, offset, _ = window._search_matches[26]
+    view = window.reader
+    for width, height in ((380, 460), (900, 660), (560, 500), (380, 460)):
+        window.resize(width, height)
+        QTest.qWait(240)
+        assert view.offset == offset
+        assert view.page_offsets[view.page] <= offset
+        assert view.page + 1 == view.page_count or offset < view.page_offsets[view.page + 1]
+        results = window.search_results
+        if results.isVisible():
+            assert window.search_count_label.isVisible() and fits(window.search_count_label)
+            assert results.currentIndex().row() == 26
+            assert results.viewport().rect().intersects(results.visualRect(results.currentIndex()))
+    window.next.click()
+    page_offset = view.offset
+    assert page_offset > offset
+    window.resize(900, 660)
+    QTest.qWait(240)
+    assert view.offset == page_offset
+
+
+def test_inline_search_empty_and_navigation_states(window, tmp_path, app):
+    window.resize(420, 440)
+    open_sample(window, tmp_path)
+    window.open_book_search(initial_query="没有这个词")
+    wait_for_search(window)
+    assert "无匹配" in window.search_preview.text() and not window.search_next_button.isEnabled()
+    assert not window.search_count_label.isVisible()
+    assert not window.search_list_button.isEnabled()
+    window.search_input.clear()
+    assert not window.search_results.isVisible()
+    window.search_input.setText("列车")
+    wait_for_search(window)
+    window.search_list_button.click()
+    window.toggle_focus()
+    app.processEvents()
+    assert not window.search_bar.isVisible() and not window.search_results.isVisible()
+    window.toggle_focus()
+    app.processEvents()
+    assert window.search_bar.isVisible() and not window.search_results.isVisible()
+    window.toggle_sidebar()
+    assert window.sidebar.isVisible() and not window.search_bar.isVisible()
+    window.reading_tabs.setCurrentIndex(window.search_tab_index)
+    wait_for_search(window)
+    assert not window.sidebar.isVisible() and window.search_input.text() == "列车"
+    window.show_settings("appearance")
+    assert not window.search_bar.isVisible()
+    window.close_settings()
+    assert window.search_bar.isVisible()
+    window.search_close_button.click()
+    assert not window._search_active and not window.search_bar.isVisible()

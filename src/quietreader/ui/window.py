@@ -21,7 +21,7 @@ from PySide6.QtGui import (
     QIcon, QKeySequence, QPainter, QShortcut, QTextDocument,
 )
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QInputDialog, QLineEdit,
+    QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QInputDialog, QLineEdit,
     QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QProgressDialog,
     QSizeGrip, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate,
     QSystemTrayIcon, QTabWidget, QToolButton, QVBoxLayout, QWidget,
@@ -905,6 +905,7 @@ class MainWindow(QMainWindow):
         self._forward_history: list[tuple[int, int]] = []
         self._max_jump_history = MAX_JUMP_HISTORY
         self._search_active = False
+        self._inline_search = False
         self._search_return_tab = 0
         self._last_sidebar_tab_index = 0
         self._sidebar_info_return_tab = 0
@@ -1395,6 +1396,8 @@ class MainWindow(QMainWindow):
         self.search_results.setUniformItemSizes(False)
         self.search_results.setLayoutMode(QListView.LayoutMode.SinglePass)
         self.search_results.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.search_results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.search_results.setResizeMode(QListView.ResizeMode.Adjust)
         self.search_results.setSpacing(4)
         self.search_results.setMouseTracking(True)
         self.search_result_model = _SearchResultModel(self, self.search_results)
@@ -1441,6 +1444,9 @@ class MainWindow(QMainWindow):
         search_layout = QVBoxLayout(self.search_bar)
         search_layout.setContentsMargins(4, 4, 4, 4)
         search_layout.setSpacing(3)
+        self.search_rows = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.search_rows.setSpacing(3)
+        search_layout.addLayout(self.search_rows)
         search_input_layout = QHBoxLayout()
         search_input_layout.setContentsMargins(0, 0, 0, 0)
         search_input_layout.setSpacing(4)
@@ -1460,7 +1466,7 @@ class MainWindow(QMainWindow):
         self.search_input.previous_requested.connect(self.find_previous_match)
         self.search_input.close_requested.connect(self.close_book_search)
         search_input_layout.addWidget(self.search_input, 1)
-        search_layout.addLayout(search_input_layout)
+        self.search_rows.addLayout(search_input_layout)
 
         search_controls_layout = QHBoxLayout()
         search_controls_layout.setContentsMargins(0, 0, 0, 0)
@@ -1483,7 +1489,27 @@ class MainWindow(QMainWindow):
         self.search_next_button.setEnabled(False)
         search_controls_layout.addWidget(self.search_prev_button)
         search_controls_layout.addWidget(self.search_next_button)
-        search_layout.addLayout(search_controls_layout)
+        self.search_close_button = self._icon_button(
+            "close", self.close_book_search, "关闭搜索 (Esc)", size=14, fixed_size=(26, 26),
+        )
+        self.search_close_button.hide()
+        search_controls_layout.addWidget(self.search_close_button)
+        self.search_rows.addLayout(search_controls_layout)
+
+        self.search_preview_row = QWidget()
+        preview_layout = QHBoxLayout(self.search_preview_row)
+        preview_layout.setContentsMargins(5, 0, 0, 0)
+        self.search_preview = QLabel()
+        self.search_preview.setObjectName("searchPreview")
+        self.search_preview.setTextFormat(Qt.TextFormat.RichText)
+        self.search_preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        preview_layout.addWidget(self.search_preview, 1)
+        self.search_list_button = self._icon_button(
+            "toc", self._toggle_search_list, "搜索结果", size=14, checkable=True, fixed_size=(26, 23),
+        )
+        preview_layout.addWidget(self.search_list_button)
+        self.search_preview_row.hide()
+        search_layout.addWidget(self.search_preview_row)
         self.search_bar.hide()
         search_panel_layout.insertWidget(0, self.search_bar)
 
@@ -2397,6 +2423,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "search_result_model"):
             self.search_result_model.invalidate_pages()
             self.search_results.viewport().update()
+            if self.search_results.isVisible():
+                # A change of list width also changes the wrapped row heights.
+                QTimer.singleShot(0, self._reveal_search_result)
         self._update_progress()
         self._update_jump_navigation()
 
@@ -2425,8 +2454,89 @@ class MainWindow(QMainWindow):
         bar_w = self.search_panel.width() if self.search_panel.width() > 60 else self.search_bar.width()
         if bar_w <= 60:
             bar_w = max(150, self.sidebar.width())
-        self.search_icon_label.setVisible(bar_w >= 210)
-        self.search_count_label.setVisible(bar_w >= 178)
+        self.search_icon_label.setVisible(not self._inline_search and bar_w >= 210)
+        label = self.search_count_label
+        if 0 <= self._search_index < len(self._search_matches):
+            text = f"{self._search_index + 1} / {len(self._search_matches)}"
+            if not self._inline_search and label.fontMetrics().horizontalAdvance(text) > bar_w - 72:
+                text = text.replace(" ", "")
+            label.setText(text)
+        fits = label.fontMetrics().horizontalAdvance(label.text()) <= bar_w - 72
+        label.setVisible(bool(self._search_matches) if self._inline_search else fits)
+
+    def _place_book_search(self, inline):
+        # Use the same edit, selection model and in-flight query on both sides
+        # of the breakpoint. The expanded narrow list covers only the page.
+        if inline != self._inline_search:
+            self._inline_search = inline
+            self.search_list_button.setChecked(False)
+            self.search_close_button.setVisible(inline)
+            self.search_preview_row.setVisible(inline)
+            self.search_bar.setFixedHeight(73 if inline else 64)
+            self.search_rows.setDirection(
+                QBoxLayout.Direction.LeftToRight if inline else QBoxLayout.Direction.TopToBottom
+            )
+            self.search_rows.setStretch(0, 1 if inline else 0)
+            edge = 26 if inline else 22
+            for button in (self.search_prev_button, self.search_next_button):
+                button.setFixedSize(edge, edge)
+            if inline:
+                self.search_bar.layout().setContentsMargins(8, 6, 8, 6)
+                self.reading_layout.insertWidget(0, self.search_bar)
+                self.search_results.setParent(self.reader)
+                self.search_results.setGeometry(self.reader.rect())
+            else:
+                self.search_bar.layout().setContentsMargins(4, 4, 4, 4)
+                layout = self.search_panel.layout()
+                layout.insertWidget(0, self.search_bar)
+                layout.addWidget(self.search_results, 1)
+            self._sync_search_bar_responsive()
+            self._set_search_results_state(self.search_input.text())
+            if self._search_index >= 0:
+                self._sync_search_result_selection(self._search_index)
+        self.search_bar.setVisible(self._search_active and not self.focus_mode)
+        if inline and (not self._is_search_bar_open() or self.focus_mode):
+            self.search_list_button.setChecked(False)
+            self.search_results.hide()
+
+    def _toggle_search_list(self, checked):
+        if not self._inline_search:
+            return
+        self.search_results.setVisible(checked and bool(self._search_matches))
+        if checked and self._search_index >= 0:
+            self.search_results.raise_()
+            self._sync_search_result_selection(self._search_index)
+            self.search_results.setFocus()
+        else:
+            self.search_input.setFocus()
+
+    def _sync_search_preview(self):
+        self._sync_search_bar_responsive()
+        if not self._inline_search:
+            return
+        valid = 0 <= self._search_index < len(self._search_matches)
+        self.search_list_button.setEnabled(valid)
+        if not valid:
+            self.search_list_button.setChecked(False)
+            self.search_preview.setText(html_escape(self.search_empty_label.text()))
+            return
+        index = self.search_result_model.index(self._search_index, 0)
+        chapter = index.data(_SEARCH_CHAPTER_ROLE)
+        before, match, after, left, right = index.data(_SEARCH_SNIPPET_ROLE)
+        metrics = self.search_preview.fontMetrics()
+        elide = Qt.TextElideMode.ElideRight
+        width = max(120, self.search_preview.width() - 16)
+        chapter_number = re.match(r"^第\S{1,10}[章节回卷部](?=\s)", chapter)
+        chapter = metrics.elidedText(chapter_number[0] if chapter_number else chapter, elide, width // 3)
+        prefix = ("…" if left or len(before) > 6 else "") + before[-6:]
+        suffix = after + ("…" if right else "")
+        text_width = width - metrics.horizontalAdvance(chapter)
+        match = metrics.elidedText(match, elide, text_width // 2)
+        prefix = metrics.elidedText(prefix, Qt.TextElideMode.ElideLeft, text_width // 3)
+        suffix = metrics.elidedText(suffix, elide, max(0, text_width - metrics.horizontalAdvance(prefix + match)))
+        self.search_preview.setText(
+            f"{html_escape(chapter)}　{html_escape(prefix)}<b>{html_escape(match)}</b>{html_escape(suffix)}"
+        )
 
     def _toggle_sidebar_info(self, checked=False):
         info_index = self._tab_info
@@ -2449,18 +2559,30 @@ class MainWindow(QMainWindow):
             elif not self._search_active:
                 self._search_return_tab = self._last_sidebar_tab_index
                 self.open_book_search(focus_input=True)
+            elif self.width() < NARROW_BREAKPOINT:
+                self._sync_page_navigation()
             return
         self._last_sidebar_tab_index = index
         if self._search_active:
             self._search_return_tab = index
+            if self._inline_search:
+                self._sync_page_navigation()
 
     def _set_search_results_state(self, query: str):
         has_results = bool(self._search_matches)
-        self.search_results.setVisible(has_results)
+        self.search_results.setVisible(has_results and (not self._inline_search or self.search_list_button.isChecked()))
         self.search_empty_label.setVisible(not has_results)
         if not has_results:
             source = "无匹配" if query else "输入关键词搜索全书"
+            if query and (self._book_search_request or self._book_search_cancel_event):
+                source = "正在搜索…"
             self.search_empty_label.setText(self.t(source))
+        self._sync_search_preview()
+
+    def _reveal_search_result(self):
+        current = self.search_results.currentIndex()
+        if current.isValid() and self.search_results.isVisible():
+            self.search_results.scrollTo(current)
 
     def _sync_search_result_selection(self, match_index: int):
         if not 0 <= match_index < len(self._search_matches):
@@ -2469,11 +2591,15 @@ class MainWindow(QMainWindow):
         self.search_results.selectionModel().setCurrentIndex(
             model_index, QItemSelectionModel.SelectionFlag.ClearAndSelect,
         )
-        self.search_results.scrollTo(model_index)
+        self._reveal_search_result()
+        self._sync_search_preview()
 
     def _search_result_activated(self, model_index: QModelIndex):
         if model_index.isValid():
             self._go_to_search_match(model_index.row(), remember_origin=True)
+            if self._inline_search:
+                self.search_list_button.setChecked(False)
+                self.search_results.hide()
             self.reader.setFocus()
 
     def open_book_search(self, focus_input=True, *, initial_query: str | None = None):
@@ -2501,8 +2627,9 @@ class MainWindow(QMainWindow):
         elif self.reading_tabs.currentIndex() != self.search_tab_index:
             self._search_return_tab = self.reading_tabs.currentIndex()
 
-        self.sidebar_collapsed = False
+        self.sidebar_collapsed = self.width() < NARROW_BREAKPOINT
         self.reading_tabs.setCurrentIndex(self.search_tab_index)
+        self._sync_sidebar_toggle_visual()
         self._sync_page_navigation()
         self._sync_search_bar_responsive()
         anchor_override = None
@@ -2571,6 +2698,7 @@ class MainWindow(QMainWindow):
             self.sidebar_collapsed = (
                 self.width() < NARROW_BREAKPOINT or self._user_sidebar_collapsed
             )
+            self._sync_sidebar_toggle_visual()
         if hasattr(self, "reader"):
             self.reader.set_search_highlights([], None)
         self._sync_page_navigation()
@@ -2622,6 +2750,7 @@ class MainWindow(QMainWindow):
         self.search_empty_label.setText(self.t("正在搜索…"))
         self.search_empty_label.show()
         self.search_count_label.setText(self.t("搜索中…"))
+        self._sync_search_preview()
         self.search_prev_button.setEnabled(False)
         self.search_next_button.setEnabled(False)
         self.reader.set_search_highlights([], None)
@@ -2690,7 +2819,6 @@ class MainWindow(QMainWindow):
             self._go_to_search_match(chosen)
         else:
             self._search_index = chosen
-            self.search_count_label.setText(f"{chosen + 1} / {len(matches)}")
             self._sync_search_result_selection(chosen)
             self._sync_reader_search_highlights()
 
@@ -2709,6 +2837,7 @@ class MainWindow(QMainWindow):
         self.search_empty_label.show()
         self.search_results.hide()
         self.search_count_label.setText(self.t("搜索失败"))
+        self._sync_search_preview()
         self.search_prev_button.setEnabled(False)
         self.search_next_button.setEnabled(False)
 
@@ -2729,7 +2858,6 @@ class MainWindow(QMainWindow):
             return
         self._search_index = match_index
         sec_idx, start_off, _end_off = self._search_matches[match_index]
-        self.search_count_label.setText(f"{match_index + 1} / {len(self._search_matches)}")
         self._sync_search_result_selection(match_index)
         origin = (
             (self.section_index, self.reader.offset)
@@ -2757,8 +2885,11 @@ class MainWindow(QMainWindow):
                     self.reader.page_count - 1,
                     max(0, bisect_right(self.reader.page_offsets, start_off) - 1),
                 )
-                if target_page != self.reader.page:
-                    self.reader.go_page(target_page)
+                if self.reader.offset != start_off:
+                    if target_page != self.reader.page:
+                        self.reader.go_page(target_page)
+                    # A narrower page must still contain the chosen match.
+                    self.reader.offset = start_off
                     self._update_progress()
                     self.schedule_save()
                 self._sync_reader_search_highlights()
@@ -3996,7 +4127,7 @@ class MainWindow(QMainWindow):
             full = f"{title} · {chapter}" if chapter and chapter != title else title
         else:
             full = title
-        available = self.header_crumb.width() - 10
+        available = self.header_crumb.contentsRect().width()
         if available < 36:
             self.header_crumb.setText("")
             self.header_crumb.setToolTip(full)
@@ -4044,17 +4175,17 @@ class MainWindow(QMainWindow):
         shelf_active = current is self.shelf
         settings_active = hasattr(self, "settings_page") and current is self.settings_page
         is_narrow = self.width() < NARROW_BREAKPOINT
+        search_tab = self._search_active and self.reading_tabs.currentIndex() == self.search_tab_index
+        inline = is_narrow and search_tab
+        refocus = self.search_input.hasFocus() and inline != self._inline_search
         if is_narrow != self._was_narrow:
             self._was_narrow = is_narrow
-            if is_narrow:
-                self.sidebar_collapsed = not (
-                    self._search_active and self.reading_tabs.currentIndex() == self.search_tab_index
-                )
-            else:
-                self.sidebar_collapsed = self._user_sidebar_collapsed and not (
-                    self._search_active and self.reading_tabs.currentIndex() == self.search_tab_index
-                )
+            self.sidebar_collapsed = is_narrow or (self._user_sidebar_collapsed and not search_tab)
             self._sync_sidebar_toggle_visual()
+        if inline and not self.sidebar_collapsed:
+            self.sidebar_collapsed = True
+            self._sync_sidebar_toggle_visual()
+        self._place_book_search(inline)
 
         if hasattr(self, "settings_back_button"):
             back_source = "返回书架" if self._pre_settings_page is self.shelf else "返回阅读"
@@ -4094,6 +4225,8 @@ class MainWindow(QMainWindow):
                     self._elide_term_note_items()
                     self._update_sidebar_book_card()
             self.sidebar.setVisible(show_reader_tools and not self.sidebar_collapsed)
+        if refocus and show_reader_tools:
+            self.search_input.setFocus()
         if hasattr(self, "sidebar_toggle"):
             self.sidebar_toggle.setVisible(show_reader_tools)
         self._sync_escape_shortcut()
@@ -4119,6 +4252,8 @@ class MainWindow(QMainWindow):
     def toggle_sidebar(self, checked=False):
         if not self.book or self.focus_mode or self.main_pages.currentWidget() is not self.reader_page:
             return
+        if self._inline_search:
+            self.close_book_search(focus_reader=False)
         self.sidebar_collapsed = not self.sidebar_collapsed
         if self.width() >= NARROW_BREAKPOINT:
             self._user_sidebar_collapsed = self.sidebar_collapsed
@@ -5565,8 +5700,15 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, watched, event):
         event_type = event.type()
+        if event_type == QEvent.Type.Resize and watched is self.header_crumb:
+            self._update_header_crumb()
         if event_type == QEvent.Type.Resize and watched is self.reader_navigation:
             self._sync_reader_navigation_labels()
+        if event_type == QEvent.Type.Resize and self._inline_search:
+            if watched is self.reader:
+                self.search_results.setGeometry(self.reader.rect())
+            elif watched is self.search_preview:
+                self._sync_search_preview()
         if event_type == QEvent.Type.ApplicationDeactivate or (event_type == QEvent.Type.WindowDeactivate and watched is self):
             self._hide_term_hover()
             self._set_focus_adjust_active(False)

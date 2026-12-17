@@ -464,8 +464,9 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
         padding: 0 4px;
     }}
     QLabel#searchEmptyHint {{ color: {c['muted']}; font-size: 12px; padding: 14px 8px; }}
+    QLabel#searchPreview {{ color: {ink_secondary}; font-size: 12px; }}
     QListView#searchResults {{
-        background: transparent;
+        background: {c['side']};
         border: none;
         outline: 0;
         padding: 2px;
