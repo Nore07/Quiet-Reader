@@ -20,6 +20,8 @@ Use the sidebar to switch between contents, bookmarks, and book info. QuietReade
 
 Each bookmark shows the chapter name and your note. If the note is empty, the second line shows an excerpt from the saved location. Clicking a bookmark returns to the same passage even after you change the font size or resize the window. The bottom progress bar lets you seek within the current chapter. Whole-book progress appears to the right of the page controls. Reopening a book restores your last reading position.
 
+Each wheel movement turns at most one page in the regular reading view and Focus mode, or one passage in either the one-line or two-line Moyu strip. Scrolling in the same direction advances at most once every 0.3 seconds. Reverse direction to go back immediately.
+
 ### Term notes
 
 ![The term “电车” is marked in the text with its note visible, and the book’s terms are listed in the sidebar](docs/screenshots/term-notes.png)
@@ -43,6 +45,8 @@ Use the arrows beside the search field or press `Enter` / `Shift+Enter` to move 
 | ![Book text blending into a sampled dark background in Focus mode](docs/screenshots/focus-blend.png) | ![Dashed outline around the Focus mode window while Alt is held](docs/screenshots/focus-adjust.png) |
 
 Use the desktop color picker under **Configuration → Focus & window** to sample a background color. You can also set the background opacity and text color there. Press `F10` to enter Focus mode and hide the reader controls. Hold the default adjustment key, `Alt`, to drag the window or resize it from an edge. Release the key to hide the outline, or press `Esc` to return to the regular reading view.
+
+When the next page contains an illustration, **Image on next page** appears at the edge of the current page, even across chapters. Continuous scrolling or holding the next-page key pauses on the page with the warning. Stop scrolling for about 0.3 seconds and scroll again, or release the key and press it again to see the illustration.
 
 ![The Focus popover showing automatic sampling, trigger options, an opacity cap, and the Moyu mode button](docs/screenshots/focus-popover-auto-background.png)
 
