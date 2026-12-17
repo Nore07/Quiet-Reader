@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +41,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
+fun ShelfScreen(model: ReaderModel, books: List<Book>, scan: () -> Unit, add: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -54,6 +56,21 @@ fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically) {
             Text("静读", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, color = colors.primary)
             Spacer(Modifier.weight(1f))
+            if (books.isNotEmpty()) {
+                val availableWidth = LocalWindowInfo.current.containerSize.width
+                val expandedWidth = with(LocalDensity.current) { (196 + 132 * fontScale).dp.roundToPx() }
+                if (availableWidth >= expandedWidth) {
+                    TextButton(onClick = scan, enabled = !model.working,
+                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("扫描找书", fontSize = 14.sp, maxLines = 1)
+                    }
+                } else {
+                    TextButton(onClick = scan, enabled = !model.working, contentPadding = PaddingValues(3.dp),
+                        modifier = Modifier.width(52.dp).semantics { contentDescription = "扫描找书" }) {
+                        Text("找书", fontSize = 13.sp, maxLines = 1)
+                    }
+                }
+            }
             if (books.isNotEmpty()) IconButton(onClick = {
                 filtering = !filtering
                 if (!filtering) query = ""
@@ -69,7 +86,7 @@ fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
             }
         }
         if (books.isEmpty()) {
-            EmptyShelf(model, add)
+            EmptyShelf(model, scan, add)
         } else {
             if (filtering) OutlinedTextField(query, { query = it.take(100) },
                 placeholder = { Text("搜索书名或作者") },
@@ -142,7 +159,7 @@ fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
 }
 
 @Composable
-private fun EmptyShelf(model: ReaderModel, add: () -> Unit) {
+private fun EmptyShelf(model: ReaderModel, scan: () -> Unit, add: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 32.dp),
@@ -162,6 +179,13 @@ private fun EmptyShelf(model: ReaderModel, add: () -> Unit) {
                 Text("导入书籍", fontSize = 16.sp)
             }
             Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = scan, enabled = !model.working,
+                modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
+                Icon(Icons.Default.Search, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("扫描找书", fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(8.dp))
             TextButton(onClick = model::sample, enabled = !model.working) {
                 Text("试读《渡口来信》", fontSize = 15.sp)
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))

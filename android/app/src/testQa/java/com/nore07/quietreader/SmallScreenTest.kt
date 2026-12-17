@@ -11,6 +11,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], qualifiers = "zh-rCN-w320dp-h568dp-port-xhdpi")
 class SmallScreenTest : ReaderDriver() {
+    @Test fun scanSetupAndFiltersStayReachableWithLargeText() {
+        RuntimeEnvironment.setFontScale(1.55f)
+        try {
+            ui.activityRule.scenario.recreate()
+            val enter = ui.onNode(hasText("扫描找书") or hasContentDescription("扫描找书"))
+            if (!enter.isDisplayed()) enter.performScrollTo()
+            enter.assertIsDisplayed().performClick()
+            waitFor { !ui.activity.scan.loading }
+            ui.onNodeWithText("EPUB").performScrollTo().assertIsDisplayed().performClick()
+            ui.onNodeWithText("TXT").performScrollTo().assertIsDisplayed().performClick()
+            assertEquals(setOf(ScanFormat.EPUB, ScanFormat.TXT), ui.runOnIdle { ui.activity.scan.formats })
+            ui.onNodeWithText("添加文件夹").performScrollTo().assertIsDisplayed().assertHasClickAction()
+            ui.onNodeWithText("选择文件夹并扫描").assertIsDisplayed().assertHasClickAction()
+            ui.onNodeWithContentDescription("返回书架").performClick()
+            enter.assertHasClickAction()
+        } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+
     @Test fun largeTypeAndReaderControlsOnNarrowScreen() {
         RuntimeEnvironment.setFontScale(1.55f)
         try {

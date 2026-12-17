@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.core.net.toUri
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -45,7 +46,7 @@ class ScanStorage(context: Context) {
     fun scan(roots: List<ScanDirectory>, formats: Set<ScanFormat>, signal: CancellationSignal,
              update: (ScanProgress) -> Unit): ScanReport =
         walkBooks(roots, formats, stopped = { signal.isCanceled }, update = update) { current, send ->
-            val uri = Uri.parse(current.location)
+            val uri = current.location.toUri()
             when (uri.scheme) {
                 ContentResolver.SCHEME_FILE -> readDirectory(uri, signal, send)
                 ContentResolver.SCHEME_CONTENT -> readTree(uri, signal, send)
@@ -101,7 +102,7 @@ class ScanStorage(context: Context) {
 
     /** Only called for confirmed selections. Never request a writable descriptor for an original. */
     fun open(file: ScanFile): InputStream {
-        val uri = Uri.parse(file.location)
+        val uri = file.location.toUri()
         return when (uri.scheme) {
             ContentResolver.SCHEME_CONTENT -> {
                 require(DocumentsContract.isTreeUri(uri) && documentKey(uri, DocumentsContract.getDocumentId(uri)) == file.key)

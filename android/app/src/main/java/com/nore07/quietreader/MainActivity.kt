@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     val model: ReaderModel by viewModels()
+    val scan: ScanModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +35,7 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                QuietReader(model)
+                QuietReader(model, scan)
             }
         }
     }
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun QuietReader(model: ReaderModel) {
+private fun QuietReader(model: ReaderModel, scan: ScanModel) {
     val books by model.shelf.collectAsStateWithLifecycle(initialValue = emptyList())
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.importUri(it)
@@ -76,8 +77,10 @@ private fun QuietReader(model: ReaderModel) {
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
-        if (loaded == null) {
-            ShelfScreen(model, books) { picker.launch(arrayOf("*/*")) }
+        if (loaded == null && scan.stage != null) {
+            ScanScreen(scan)
+        } else if (loaded == null) {
+            ShelfScreen(model, books, scan::show) { picker.launch(arrayOf("*/*")) }
         } else key(loaded.book.id, loaded.book.encoding) {
             ReadingScreen(model, loaded)
         }
