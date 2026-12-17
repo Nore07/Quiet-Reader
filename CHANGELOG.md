@@ -1,5 +1,32 @@
 # QuietReader 更新日志 / Changelog
 
+## [1.1.1] — 2026-12-17
+
+### 简体中文
+
+修复部分 EPUB 因章节中个别标签格式异常而整本无法打开的问题。
+
+- 兼容没有填写 `alt` 值的图片和带有空 `font-size:` 属性的行内文字。保留插图顺序、加粗、链接和章节定位。
+- 优先读取原始内容。仅在遇到特定解析错误时，在内存中处理相关标签并重新校验一次。原书文件保持不变。其他无法解析的章节仍会报错。
+
+沿用 1.1.0 的 SQLite 书库格式，无需再次迁移。旧 JSON 书库仍会在首次启动时自动迁移。升级前请完全退出程序并备份整个数据目录。两个 Windows x64 软件包均未签名。
+
+### English
+
+Fixed an issue where a malformed tag in one chapter could prevent an entire EPUB from opening.
+
+- The reader now handles images with a missing `alt` value and inline text with a stray empty `font-size:` attribute. It preserves image order, bold text, links and reading locations.
+- The original markup is parsed first. For specific errors, QuietReader adjusts the affected tags in memory and validates the result once more. Book files stay unchanged. Other invalid chapters still produce an error.
+
+The 1.1.0 SQLite format is unchanged. Older JSON libraries still migrate on first launch. Quit the reader and back up the entire data directory before upgrading. Both Windows x64 packages are unsigned.
+
+### SHA-256
+
+| 文件 / File | SHA-256 |
+| --- | --- |
+| `QuietReader-1.1.1-Windows-x64.zip` | `330e90f1e980bab2d0bea44996028994611869f5d6613dbdfd3e6069199db3bb` |
+| `QuietReader-Setup-1.1.1-x64.exe` | `dd3f071d9541a39c1fe3b24c3cbbd56eecef28b66a7adec56843847133a33da3` |
+
 ## [1.1.0] — 2026-12-17
 
 ### 简体中文

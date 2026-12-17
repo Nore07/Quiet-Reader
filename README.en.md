@@ -155,6 +155,8 @@ To open a local book directly:
 
 QuietReader supports TXT, unencrypted reflowable EPUB and PDF up to 64 MiB per file. PDFs may have up to 4,096 pages. Password-protected PDFs and files the bundled Qt PDF engine cannot read are unsupported. Each PDF page is extracted as text or rendered as an image. Scanned pages are not OCR-processed.
 
+Starting with 1.1.1, QuietReader can open some nonstandard EPUBs produced by conversion tools. It handles missing image `alt` values and stray empty font-size attributes on inline text in memory, then validates the markup again. Images and formatting are preserved. Source files remain unchanged. Other unreadable chapters still produce an error.
+
 ### Library storage and upgrades
 
 Starting with 1.1.0, `data\quietreader.sqlite3` stores the catalog, preferences, reading positions, bookmarks, navigation history, term notes and aliases. Imported books remain in `data\bookshelf\uncategorized\` or `data\bookshelf\<category>\`. The database snapshot `quietreader.backup.sqlite3` can lag behind the live database and does not contain book files.

@@ -155,6 +155,8 @@ py -3.12 -m venv .venv
 
 支持常见 TXT、未加密且可重排的 EPUB 和 PDF。每个文件最多 64 MiB，PDF 最多 4096 页。密码保护或当前 Qt PDF 引擎无法读取的 PDF 不在支持范围内；扫描页不会进行 OCR。
 
+从 1.1.1 起，阅读器可以打开部分转换工具生成的非标准 EPUB。遇到图片的 `alt` 属性缺值、行内文字标签中多余的空字号属性时，程序会在内存中处理并重新校验，保留插图和文字格式。原书文件不变。其他无法解析的章节仍会报错。
+
 ### 书库和升级
 
 从 1.1.0 起，书架、配置、阅读进度、书签、前进后退历史、词条和别名保存在 `data\quietreader.sqlite3`。导入的书籍文件仍在 `data\bookshelf\uncategorized\` 或 `data\bookshelf\<分类名>\`。`quietreader.backup.sqlite3` 是数据库快照，不包含书籍文件，可能比主库稍早。
