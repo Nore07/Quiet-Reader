@@ -293,3 +293,69 @@ def test_term_search_without_aliases_and_switching_books(window, tmp_path):
     window.open_book_search(initial_query="陆行舟")
     assert search_hits(window) == ["陆行舟"]
     assert not window.search_alias_label.isVisible()
+
+
+@pytest.mark.parametrize("focus", [False, True])
+def test_undo_alias_keeps_note_previous_names_and_reading_position(window, tmp_path, focus):
+    assert window.upsert_term_note("陆行舟", "船长\n住在渡口。", aliases=["阿舟", "Luke"])
+    before = deepcopy(window.get_term_notes())
+    if focus:
+        window.toggle_focus()
+        QTest.qWait(200)
+    position = (window.section_index, window.reader.offset, window.reader.page)
+    assert window.add_term_alias("陆行舟", "小舟")
+    action = window.toast.action_button
+    assert action.isVisible() and action.text() == "撤销"
+    assert window.toast.timer.isActive()
+    QTest.mouseClick(action, Qt.MouseButton.LeftButton)
+    assert not action.isVisible() and "已撤销" in window.toast.label.text()
+    assert window.focus_mode == focus
+    assert (window.section_index, window.reader.offset, window.reader.page) == position
+    assert "小舟" not in window.reader._term_lookup
+    assert window.get_term_notes() == before
+    assert StateStore(tmp_path / "library").state["term_notes"][window.book.id] == before
+
+
+def test_stale_alias_undo_cannot_modify_a_later_edit_or_another_book(window, tmp_path):
+    assert window.upsert_term_note("陆行舟", "船长")
+    window.toggle_focus()
+    assert window.add_term_alias("陆行舟", "小舟")
+    assert window.toast.action_button.isVisible()
+    assert window.upsert_term_note("陆行舟", "新说明", original_term="陆行舟", aliases=["小舟"])
+    assert not window.toast.action_button.isVisible()
+    window.toast.action_button.click()
+    assert window.get_term_notes()[0]["aliases"] == ["小舟"]
+    assert window.get_term_notes()[0]["note"] == "新说明"
+    assert window.add_term_alias("陆行舟", "阿舟")
+    old_id = window.book.id
+    same = deepcopy(window.get_term_notes())
+    other = tmp_path / "另一册.txt"
+    other.write_text("阿舟也是陆行舟。", encoding="utf-8")
+    second = window.add_book_paths([other])[0]
+    window.store.state["term_notes"][second["id"]] = deepcopy(same)
+    window._loaded(load_book(second["path"]))
+    assert not window.toast.action_button.isVisible()
+    window.toast.action_button.click()
+    assert window.get_term_notes() == window.get_term_notes(old_id) == same
+
+
+def test_only_latest_alias_can_be_undone_and_failed_save_changes_nothing(window, monkeypatch, tmp_path):
+    assert window.upsert_term_note("陆行舟", "船长")
+    assert window.add_term_alias("陆行舟", "小舟")
+    assert window.add_term_alias("陆行舟", "阿舟")
+    window.toast.action_button.click()
+    assert window.get_term_notes()[0]["aliases"] == ["小舟"]
+    assert window.add_term_alias("陆行舟", "阿舟")
+    before = deepcopy(window.get_term_notes())
+    with monkeypatch.context() as patch:
+        patch.setattr(window.store, "save", lambda: False)
+        window.toast.action_button.click()
+        assert "保存失败" in window.toast.label.text()
+    assert "阿舟" in window.reader._term_lookup
+    assert window.get_term_notes() == before
+    assert StateStore(tmp_path / "library").state["term_notes"][window.book.id] == before
+    assert window.add_term_alias("陆行舟", "Luke")
+    window.toast.timer.timeout.emit()
+    assert not window.toast.action_button.isVisible()
+    window.toast.action_button.click()
+    assert "Luke" in window.get_term_notes()[0]["aliases"]

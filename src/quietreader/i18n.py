@@ -65,6 +65,8 @@ EN = {
     "搜索词条、别名或说明": "Search names, aliases or notes",
     "没有匹配的词条": "No matching terms",
     "已将“{alias}”添加为“{term}”的别名。": "Added “{alias}” as an alias for “{term}”.",
+    "撤销": "Undo",
+    "已撤销添加别名“{alias}”。": "Undid adding the alias “{alias}”.",
     "词条已变更，请重新选择。": "The term has changed. Choose it again.",
     "书籍已切换，未添加别名。": "The book changed. No alias was added.",
     "编辑词条标注": "Edit term note",

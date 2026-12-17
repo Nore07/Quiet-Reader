@@ -929,6 +929,7 @@ class MainWindow(QMainWindow):
         self._save_failure = ""
         self._status_pinned = False
         self._toast_status_source = None
+        self._alias_undo: tuple[str, dict] | None = None
         self.tray = None
         self.hotkey = None
         self.emergency_hotkey = None
@@ -3528,6 +3529,10 @@ class MainWindow(QMainWindow):
     def _refresh_term_notes(self, select_term: str | None = None):
         if not hasattr(self, "term_notes_list"):
             return
+        if self._alias_undo and not self._can_undo_term_alias():
+            self._alias_undo = None
+            if self._toast_status_source and self._toast_status_source[-1] == self._undo_term_alias:
+                self.toast.dismiss()
         previous_term = select_term
         if previous_term is None:
             current_item = self.term_notes_list.currentItem()
@@ -3795,8 +3800,35 @@ class MainWindow(QMainWindow):
         if not self._commit_annotations("term_notes", records):
             return False
         self._refresh_term_notes(select_term=term)
-        self.set_status("已将“{alias}”添加为“{term}”的别名。", alias=alias, term=term, notify_in_focus=True)
+        self._alias_undo = (self.book.id, deepcopy(records[target]))
+        self.set_status(
+            "已将“{alias}”添加为“{term}”的别名。", alias=alias, term=term, notify_in_focus=True,
+            toast_action_text="撤销", toast_action=self._undo_term_alias,
+        )
         return True
+
+    def _can_undo_term_alias(self) -> bool:
+        if not self._alias_undo or not self.book:
+            return False
+        book_id, saved = self._alias_undo
+        return self.book.id == book_id and saved in self.get_term_notes()
+
+    def _undo_term_alias(self):
+        # Only the exact, still-current row may lose its newly appended alias.
+        if not self._can_undo_term_alias():
+            return
+        _, saved = self._alias_undo
+        self._alias_undo = None
+        if self.store.read_only or self.store.term_notes_read_only:
+            self.set_status(self._term_notes_read_only_warning(), notify_in_focus=True)
+            return
+        records = self.get_term_notes()
+        aliases = saved["aliases"]
+        records[records.index(saved)] = {**saved, "aliases": aliases[:-1]}
+        if not self._commit_annotations("term_notes", records):
+            return
+        self._refresh_term_notes(select_term=saved["term"])
+        self.set_status("已撤销添加别名“{alias}”。", alias=aliases[-1], notify_in_focus=True)
 
     def remove_term_note(self, term: str) -> bool:
         if not self.book:
