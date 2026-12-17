@@ -314,6 +314,7 @@ EN = {
     "添加书签": "Add bookmark", "编辑笔记": "Edit note", "删除书签": "Remove bookmark", "笔记": "Note",
     "书签名称": "Bookmark label", "书签名称：{label}": "Bookmark: {label}", "第 {page} 页": "Page {page}",
     "图片页": "Image page", "暂无正文": "No text available",
+    "下页有插画": "Image on next page",
     "书签目标不可用。": "The bookmarked location is unavailable.",
     "书签已存在。": "A bookmark already exists at this location.", "书签数量已达上限。": "The bookmark limit has been reached.",
     "书签已添加。": "Bookmark added.", "书签已删除。": "Bookmark removed.", "打开书籍以查看资料。": "Open a book to view its details.",

@@ -4,13 +4,13 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QPoint, QPointF, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QImage, QKeyEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from quietreader.content.local import load_book
-from quietreader.domain.models import Settings
+from quietreader.domain.models import Section, Settings
 from quietreader.persistence.store import StateStore
 from quietreader.ui.window import MainWindow
 
@@ -51,6 +51,116 @@ def open_sample(window, tmp_path):
 
 def fits(label):
     return label.contentsRect().width() >= QFontMetrics(label.font()).horizontalAdvance(label.text())
+
+
+def illustrated_book(window, tmp_path, *texts):
+    image = QImage(260, 400, QImage.Format.Format_RGB32)
+    image.fill(0x527D95)
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.OpenModeFlag.WriteOnly) and image.save(buffer, "PNG")
+    payload = bytes(buffer.data())
+    path = tmp_path / "潮汐.txt"
+    path.write_text("第一章 渡口\n清晨的海边。", encoding="utf-8")
+    book = load_book(window.add_book_paths([path])[0]["path"])
+    book.sections = [
+        Section(f"part{i}", f"第{i+1}章", text, images={
+            pos: payload for pos, ch in enumerate(text) if ch == "\ufffc"
+        })
+        for i, text in enumerate(texts)
+    ]
+    window._loaded(book)
+    window.toggle_focus()
+    QTest.qWait(220)
+    return window.reader
+
+
+def test_focus_warns_before_the_exact_image_page_and_survives_reflow(window, tmp_path):
+    prefix = "🌊海风吹过长堤，站台上挤满了人。\n" * 28
+    reader = illustrated_book(window, tmp_path, prefix + "\ufffc\n" + "沿河散步。\n" * 24)
+    for width, height in [(900, 660), (420, 460)]:
+        window.resize(width, height)
+        QTest.qWait(230)
+        page = reader.page_for_section_offset(window.book.sections[0], len(prefix)) - 1
+        assert 1 < page < reader.page_count - 1
+        reader.go_page(page - 2)
+        assert not reader.image_hint.isVisible()
+        window.turn_page(1)
+        assert reader.image_hint.isVisible() and reader.image_hint.text() == "下页有插画"
+        assert reader.image_hint.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        assert reader.image_hint.geometry().top() >= reader.settings.padding + reader.page_height
+        assert reader.rect().contains(reader.image_hint.geometry())
+        assert not window.sidebar.isVisible() and window.focusWidget() is reader
+        QTest.keyClick(reader, Qt.Key.Key_PageDown)
+        assert reader.page == page and not reader.image_hint.isVisible()
+        window.turn_page(-1)
+        assert reader.image_hint.isVisible()
+    window.toggle_focus()
+    QTest.qWait(210)
+    assert not reader.image_hint.isVisible()
+
+
+def test_focus_looks_only_at_next_section_first_page_and_clears_on_switch(window, tmp_path, monkeypatch):
+    from quietreader.ui import reader as reader_module
+
+    decoded = []
+
+    class TrackingReader(reader_module.QImageReader):
+        def read(self, *args):
+            decoded.append(True)
+            return super().read(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader_module, "QImageReader", TrackingReader)
+        reader = illustrated_book(window, tmp_path, "渡口。", "🌊开篇\n\ufffc", "下一张。\n" * 60 + "\ufffc", "\ufffc")
+        # The tall image follows the heading on a separate page until the width shrinks.
+        assert not reader.image_hint.isVisible()
+        window.resize(380, 750)
+        QTest.qWait(230)
+        assert not decoded
+    assert reader.image_hint.isVisible()
+    window.turn_page(1)
+    assert window.section_index == 1
+    assert reader.page_count == 1
+    reader.go_page(reader.page_count - 1)
+    assert not reader.image_hint.isVisible()
+    window.open_section(2)
+    reader.go_page(reader.page_count - 1)
+    assert reader.image_hint.isVisible()
+    window.turn_page(1)
+    assert window.section_index == 3 and not reader.image_hint.isVisible()
+    window.open_section(0)
+    assert reader.image_hint.isVisible()
+    open_sample(window, tmp_path)
+    assert not reader.image_hint.isVisible()
+
+
+def test_focus_continuous_wheel_and_held_key_pause_before_an_image(window, tmp_path):
+    reader = illustrated_book(window, tmp_path, "海边。", "候船室。", "\ufffc", "海上。")
+
+    def scroll(delta):
+        event = QWheelEvent(
+            QPointF(30, 40), QPointF(30, 40), QPoint(), QPoint(0, delta),
+            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        QApplication.sendEvent(reader, event)
+
+    scroll(-360)
+    assert window.section_index == 1 and reader.image_hint.isVisible()
+    scroll(-120)
+    assert window.section_index == 1
+    QTest.qWait(400)
+    scroll(-120)
+    assert window.section_index == 2
+    window.turn_page(-1)
+    repeat = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier, "", True)
+    QApplication.sendEvent(reader, repeat)
+    assert window.section_index == 1
+    QTest.keyClick(reader, Qt.Key.Key_PageDown)
+    assert window.section_index == 2 and not reader.image_hint.isVisible()
+    window.toggle_focus()
+    window.open_section(0)
+    scroll(-120)
+    assert window.section_index == 1 and not reader.image_hint.isVisible()
 
 
 def test_empty_reader_shows_existing_actions_only(window, tmp_path, monkeypatch):

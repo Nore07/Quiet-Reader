@@ -2427,7 +2427,10 @@ class MainWindow(QMainWindow):
         self.chapter_title.setProperty("translation_source", None)
         self._update_header_crumb()
         self._select_toc_target(index, offset)
-        self.reader.set_text(section.text, offset, section.images, section.links, section.formats)
+        following = self.book.sections[index + 1] if index + 1 < len(self.book.sections) else None
+        self.reader.set_text(
+            section.text, offset, section.images, section.links, section.formats, next_section=following,
+        )
         if self.moyu_mode:
             self._refresh_moyu_sentence(offset)
         self._sync_reader_search_highlights()
