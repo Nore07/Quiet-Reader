@@ -166,6 +166,7 @@ EN = {
     "返回阅读": "Back to reading",
     "返回书架": "Back to bookshelf",
     "所有更改实时保存，无需弹窗二次确认": "All changes save automatically",
+    "更改自动保存": "Changes save automatically",
     "恢复本页默认": "Reset defaults",
     "当前数据目录": "Data directory",
     "已收录书籍": "Books in library",

@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from quietreader.content.local import load_book
 from quietreader.domain.models import Settings
@@ -303,3 +303,41 @@ def test_cover_title_wraps_without_partial_lines_or_broken_unicode(app):
         lines = _cover_title_lines(text, font, 104)
         assert len(lines) == 3 and lines[-1].endswith("…")
         assert all(metrics.horizontalAdvance(line) <= 104 for line in lines)
+
+
+def test_narrow_typography_fits_all_five_controls_and_keeps_live_settings(window, tmp_path):
+    open_sample(window, tmp_path)
+    window.resize(420, 570)
+    window.show_settings("reading")
+    QTest.qWait(120)
+    page = window.settings_page
+    assert page.narrow_section_combo.isVisible()
+    heading = page.section_pages["reading"].findChild(QLabel, "settingsPageTitle")
+    assert page.scroll.verticalScrollBar().maximum() == 0
+    assert not heading.isVisible()
+    assert page.auto_save_note.isVisible() and page.reset_button.isVisible()
+    viewport = page.scroll.viewport()
+    assert len(page.typo_sliders) == 5
+    for slider in page.typo_sliders.values():
+        for control in (slider.minus_btn, slider.slider, slider.plus_btn, slider.value_label):
+            assert control.isVisible()
+            assert viewport.rect().contains(control.mapTo(viewport, control.rect().bottomRight()))
+    page.typo_sliders["padding"].plus_btn.click()
+    assert window.settings.padding == Settings().padding + 2
+    QTest.qWait(window.save_timer.interval() + 100)
+    assert window.store.state["settings"]["padding"] == window.settings.padding
+    page.reset_button.click()
+    assert window.settings.padding == Settings().padding
+    QTest.qWait(window.save_timer.interval() + 100)
+    assert window.store.state["settings"]["padding"] == Settings().padding
+    window.resize(380, 360)
+    QTest.qWait(80)
+    assert page.scroll.verticalScrollBar().maximum() > 0
+    assert page.reset_button.isVisible()
+    page.select_section("storage")
+    assert page.section_pages["storage"].findChild(QLabel, "settingsPageDesc").isVisible()
+    page.select_section("reading")
+    window.resize(900, 660)
+    QTest.qWait(80)
+    assert page.rail.isVisible() and heading.isVisible()
+    assert not page.narrow_section_combo.isVisible()

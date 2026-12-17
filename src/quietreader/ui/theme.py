@@ -206,6 +206,8 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     }}
     QLabel#popoverLabel {{ font-size: 11.5px; font-weight: 500; color: {c['muted']}; }}
     QLabel#popoverValue {{ font-size: 11.5px; font-weight: 600; color: {c['ink']}; }}
+    QLabel#typographyLabel {{ color: {ink_secondary}; font-size: 13px; }}
+    QLabel#typographyValue {{ color: {c['accent']}; font-size: 12px; font-weight: 600; }}
     QPushButton#popoverActionBtn {{
         color: {ink_secondary};
         background: {c['side']};
@@ -508,6 +510,9 @@ def stylesheet(palette, alpha=255, borderless=False, resize_outline=False, drop_
     QComboBox#shelfSortCombo:focus {{ border-color: {c['accent']}; }}
     QComboBox#shelfSortCombo::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right; width: 22px; border: none; }}
     QComboBox#shelfSortCombo::down-arrow {{ image: none; width: 0; height: 0; border: none; }}
+    QFontComboBox#settingsFontCombo {{ padding: 4px 9px; }}
+    QFontComboBox#settingsFontCombo::drop-down {{ width: 24px; border: none; }}
+    QFontComboBox#settingsFontCombo::down-arrow {{ image: none; width: 0; height: 0; }}
     QFrame#viewToggleBox {{
         background: {c['side']};
         border: 1px solid {c['line']};

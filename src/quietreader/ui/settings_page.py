@@ -5,7 +5,7 @@ from dataclasses import replace
 from PySide6.QtCore import qVersion, QEvent, QRect, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QAbstractButton, QBoxLayout, QColorDialog, QFontComboBox, QFrame, QGridLayout,
+    QApplication, QAbstractButton, QBoxLayout, QColorDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedLayout,
     QVBoxLayout, QWidget,
 )
@@ -17,7 +17,7 @@ from quietreader.i18n import tr
 from quietreader.keys import BINDING_FIELDS, binding_error
 from quietreader.ui.appearance_popover import _SliderControl, _ThemeCard
 from quietreader.ui.controls import (
-    ColorSwatchChip, QuietComboBox, SegmentedControl, ThinSlider, ToggleSwitch,
+    ColorSwatchChip, QuietComboBox, QuietFontComboBox, SegmentedControl, ThinSlider, ToggleSwitch,
 )
 from quietreader.ui.icons import render_icon_pixmap
 from quietreader.ui.key_capture import KeyBindingButton
@@ -284,7 +284,8 @@ class SettingsPage(QWidget):
         footer_layout = QHBoxLayout(self.footer)
         footer_layout.setContentsMargins(6, 10, 8, 2)
         footer_layout.setSpacing(10)
-        self.auto_save_note = self._tr_label("所有更改实时保存，无需弹窗二次确认", "status")
+        self.auto_save_note = QLabel(self.footer)
+        self.auto_save_note.setObjectName("status")
         self.auto_save_note.setWordWrap(True)
         self.reset_button = self._tr_button("恢复本页默认", self.reset_current_section, "secondaryAction")
         self.reset_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -349,6 +350,8 @@ class SettingsPage(QWidget):
         head.addWidget(title)
         head.addWidget(desc)
         layout.addLayout(head)
+        if key == "reading":
+            self.reading_heading = (title, desc)
 
         self.section_pages[key] = page
         self.section_stack.addWidget(page)
@@ -458,7 +461,10 @@ class SettingsPage(QWidget):
         page, layout = self._make_section_page("reading", title_src, desc_src)
 
         card1, card1_layout = self._make_card(page)
-        self.font_combo = QFontComboBox(card1)
+        self.font_combo = QuietFontComboBox(card1)
+        self.font_combo.setObjectName("settingsFontCombo")
+        self.font_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._themed_widgets.append(self.font_combo)
         self.font_combo.setMinimumWidth(190)
         self.font_combo.setMaximumWidth(260)
         self.font_combo.currentFontChanged.connect(self._on_font_changed)
@@ -481,6 +487,10 @@ class SettingsPage(QWidget):
             wl = QVBoxLayout(wrap)
             wl.setContentsMargins(0, 10, 0, 10)
             ctrl = _SliderControl(label, low, high, step, unit, dec, wrap)
+            ctrl.title_label.setObjectName("typographyLabel")
+            ctrl.value_label.setObjectName("typographyValue")
+            for button in (ctrl.minus_btn, ctrl.plus_btn):
+                button.setFixedSize(25, 23)
             ctrl.valueChanged.connect(lambda _v, field=key: self._on_typo_slider_changed(field))
             self.typo_sliders[key] = ctrl
             self._themed_widgets.append(ctrl)
@@ -844,6 +854,7 @@ class SettingsPage(QWidget):
             self.narrow_section_combo.setCurrentIndex(idx)
             self.narrow_section_combo.blockSignals(False)
         self.reset_button.setVisible(key != "storage")
+        self._sync_reading_layout()
         self.scroll.verticalScrollBar().setValue(0)
 
     def current_section(self) -> str:
@@ -927,6 +938,7 @@ class SettingsPage(QWidget):
         self._refresh_color_swatches()
         self._refresh_storage_info()
         self._refresh_update_status()
+        self._sync_reading_layout()
         self._update_responsive_rows()
 
     def cancel_active_capture(self):
@@ -981,6 +993,21 @@ class SettingsPage(QWidget):
         narrow = self.width() < _SETTINGS_RAIL_MIN_WIDTH
         self.rail.setVisible(not narrow)
         self.narrow_section_combo.setVisible(narrow)
+        self._sync_reading_layout()
+
+    def _sync_reading_layout(self):
+        compact = self._active_section == "reading" and not self.narrow_section_combo.isHidden()
+        for label in self.reading_heading:
+            label.setVisible(not compact)
+        self.section_pages["reading"].layout().setSpacing(8 if compact else 14)
+        self.font_combo.setMaximumWidth(450 if compact else 260)
+        padding = 7 if compact else 10
+        for slider in self.typo_sliders.values():
+            slider.parentWidget().layout().setContentsMargins(0, padding, 0, padding)
+        margins = (1, 0, 1, 0) if compact else (6, 6, 12, 16)
+        self.scroll_host.layout().setContentsMargins(*margins)
+        note = "更改自动保存" if compact else "所有更改实时保存，无需弹窗二次确认"
+        self.auto_save_note.setText(tr(note, self.language))
 
     def eventFilter(self, watched, event):
         if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
