@@ -53,6 +53,17 @@ def fits(label):
     return label.contentsRect().width() >= QFontMetrics(label.font()).horizontalAdvance(label.text())
 
 
+def wait_for_reflow(reader):
+    for _ in range(120):
+        QTest.qWait(20)
+        if not reader._resize_reflow_timer.isActive():
+            # A queued callback scrolls the selected search hit into view after reflow.
+            QApplication.processEvents()
+            if not reader._resize_reflow_timer.isActive():
+                return
+    pytest.fail("Reader layout did not settle")
+
+
 def illustrated_book(window, tmp_path, *texts):
     image = QImage(260, 400, QImage.Format.Format_RGB32)
     image.fill(0x527D95)
@@ -79,7 +90,7 @@ def test_focus_warns_before_the_exact_image_page_and_survives_reflow(window, tmp
     reader = illustrated_book(window, tmp_path, prefix + "\ufffc\n" + "沿河散步。\n" * 24)
     for width, height in [(900, 660), (420, 460)]:
         window.resize(width, height)
-        QTest.qWait(230)
+        wait_for_reflow(reader)
         page = reader.page_for_section_offset(window.book.sections[0], len(prefix)) - 1
         assert 1 < page < reader.page_count - 1
         reader.go_page(page - 2)
@@ -115,7 +126,7 @@ def test_focus_looks_only_at_next_section_first_page_and_clears_on_switch(window
         # The tall image follows the heading on a separate page until the width shrinks.
         assert not reader.image_hint.isVisible()
         window.resize(380, 750)
-        QTest.qWait(230)
+        wait_for_reflow(reader)
         assert not decoded
     assert reader.image_hint.isVisible()
     window.turn_page(1)
@@ -425,7 +436,7 @@ def test_resizing_tracks_the_selected_match_until_the_reader_turns_a_page(window
     view = window.reader
     for width, height in ((380, 460), (900, 660), (560, 500), (380, 460)):
         window.resize(width, height)
-        QTest.qWait(240)
+        wait_for_reflow(view)
         assert view.offset == offset
         assert view.page_offsets[view.page] <= offset
         assert view.page + 1 == view.page_count or offset < view.page_offsets[view.page + 1]
@@ -438,7 +449,7 @@ def test_resizing_tracks_the_selected_match_until_the_reader_turns_a_page(window
     page_offset = view.offset
     assert page_offset > offset
     window.resize(900, 660)
-    QTest.qWait(240)
+    wait_for_reflow(view)
     assert view.offset == page_offset
 
 
