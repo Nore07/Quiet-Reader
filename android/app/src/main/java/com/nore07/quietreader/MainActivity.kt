@@ -1,0 +1,105 @@
+package com.nore07.quietreader
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+class MainActivity : ComponentActivity() {
+    val model: ReaderModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            QuietTheme(model.appearance.paper) { dark ->
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
+                QuietReader(model)
+            }
+        }
+    }
+
+    override fun onStop() {
+        model.save()
+        super.onStop()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuietReader(model: ReaderModel) {
+    val books by model.shelf.collectAsStateWithLifecycle(initialValue = emptyList())
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) model.importUri(it)
+    }
+    val notices = remember { SnackbarHostState() }
+    LaunchedEffect(model) {
+        model.notices.collect { notice ->
+            val result = notices.showSnackbar(notice.message, notice.action, duration = SnackbarDuration.Short)
+            if (result == SnackbarResult.ActionPerformed) notice.run?.invoke()
+        }
+    }
+    val loaded = model.active
+    BackHandler(enabled = loaded != null || model.panel != null) {
+        when {
+            model.panel != null -> model.dismiss()
+            model.menu -> model.menu = false
+            else -> model.closeBook()
+        }
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .windowInsetsPadding(WindowInsets.safeDrawing)) {
+        if (loaded == null) {
+            ShelfScreen(model, books) { picker.launch(arrayOf("*/*")) }
+        } else key(loaded.book.id, loaded.book.encoding) {
+            ReadingScreen(model, loaded)
+        }
+        if (model.working) {
+            Surface(modifier = Modifier.align(Alignment.Center), shape = RoundedCornerShape(22.dp),
+                shadowElevation = 6.dp) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("正在打开书籍")
+                }
+            }
+        }
+        val bottom = when {
+            loaded == null -> 12.dp
+            model.menu -> 164.dp
+            else -> 44.dp
+        }
+        SnackbarHost(notices, Modifier.align(Alignment.BottomCenter)
+            .padding(start = 12.dp, end = 12.dp, bottom = bottom))
+    }
+    val panel = model.panel
+    if (panel != null) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = model::dismiss, sheetState = sheet,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) }
+        ) {
+            PanelContent(panel, model, loaded)
+        }
+    }
+}

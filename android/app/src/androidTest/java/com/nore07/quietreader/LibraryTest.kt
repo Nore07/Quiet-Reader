@@ -1,0 +1,75 @@
+package com.nore07.quietreader
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+
+@RunWith(AndroidJUnit4::class)
+class LibraryTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var db: ReaderDatabase
+    private lateinit var library: Library
+    private lateinit var directory: File
+
+    @Before fun start() {
+        check(context.packageName.endsWith(".qa"))
+        directory = Files.createTempDirectory(context.cacheDir.toPath(), "library").toFile()
+        // Robolectric dispatches this synchronous fixture on its main thread.
+        db = Room.inMemoryDatabaseBuilder(context, ReaderDatabase::class.java).allowMainThreadQueries().build()
+        library = Library(directory, db)
+    }
+
+    @After fun cleanup() {
+        db.close()
+        directory.deleteRecursively()
+    }
+
+    @Test fun duplicatesKeepProgressAndNamesDoNotConflateBooks() {
+        val bytes = "第一章 甲\n正文\n第二章 乙\n短句".toByteArray()
+        val first = library.importBook("相同.txt", bytes.inputStream())
+        assertFalse(first.duplicate)
+        library.save(first.book.id, first.doc, Position(1, 0))
+        val again = library.importBook("另一个名字.txt", bytes.inputStream())
+        assertTrue(again.duplicate)
+        val other = library.importBook("相同.txt", "不同的内容".byteInputStream())
+        assertNotEquals(first.book.id, other.book.id)
+        assertEquals(1, library.load(first.book.id).book.chapter)
+        assertEquals(0, library.load(other.book.id).book.chapter)
+        assertEquals(2, db.books().records().size)
+        assertEquals(2, directory.listFiles()!!.count { it.isFile })
+    }
+
+    @Test fun failedImportsLeaveNoShelfOrPartialFile() {
+        val broken = object : InputStream() {
+            var n = 0
+            override fun read(): Int = if (n++ < 40) 65 else throw IOException("读入中断")
+        }
+        assertThrows(IOException::class.java) { library.importBook("broken.txt", broken) }
+        assertThrows(IllegalArgumentException::class.java) { library.importBook("empty.txt", " ".byteInputStream()) }
+        assertTrue(db.books().records().isEmpty())
+        assertTrue(directory.listFiles()!!.isEmpty())
+    }
+
+    @Test fun manualChangeKeepsOriginalAfterFailure() {
+        val first = library.importBook("旧书.txt", "小舟".toByteArray(charset("GBK")).inputStream())
+        assertEquals("小舟", first.doc.chapters.single().text)
+        assertThrows(IllegalArgumentException::class.java) { library.changeEncoding(first.book.id, "UTF-8") }
+        assertEquals("小舟", library.load(first.book.id).doc.chapters.single().text)
+    }
+
+    @Test fun bundledBookOpensFromResources() {
+        val loaded = library.importBook("渡口来信.txt", context.resources.openRawResource(R.raw.sample))
+        assertEquals("渡口来信", loaded.book.title)
+        assertEquals(5, loaded.doc.chapters.size)
+    }
+}

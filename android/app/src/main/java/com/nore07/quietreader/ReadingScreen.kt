@@ -1,0 +1,169 @@
+package com.nore07.quietreader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
+    val doc = loaded.doc
+    val pos = model.position
+    val chapter = doc.chapters[pos.chapter]
+    val style = model.appearance
+    val color = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    val metrics = PageMetrics(area, style, with(density) { style.size.sp.toPx() },
+        with(density) { style.paragraph.dp.roundToPx() })
+    val chunks = remember(chapter) { chunkBounds(chapter.text) }
+    val block = segmentAt(chunks, pos.offset)
+    val start = chunks[block]
+    val end = chunks[block + 1]
+    val layout = key(chapter, start, metrics) {
+        produceState<PageLayout?>(null, chapter, start, metrics) {
+            if (metrics.area.width > 0 && metrics.area.height > 0) {
+                value = withContext(Dispatchers.Default) { paginate(chapter, start, end, metrics) }
+            }
+        }.value
+    }
+    val page = layout?.indexAt(pos.offset) ?: 0
+    val pageStart = (layout?.edges?.get(page) ?: 0) + start
+    val pageEnd = (layout?.edges?.get(page + 1) ?: 0) + start
+    val endsChapter = layout != null && pageEnd == chapter.text.length
+    val last = endsChapter && pos.chapter == doc.chapters.lastIndex
+    LaunchedEffect(layout, last) { if (layout != null) model.reachedEnd(last) }
+
+    fun turn(direction: Int) {
+        if (layout == null) return
+        if (direction > 0) {
+            when {
+                !endsChapter -> model.jump(Position(pos.chapter, pageEnd))
+                !last -> model.jump(Position(pos.chapter + 1))
+                else -> model.notify("已到全书末尾")
+            }
+        } else {
+            when {
+                page > 0 -> model.jump(Position(pos.chapter, start + layout.edges[page - 1]))
+                start > 0 -> model.jump(Position(pos.chapter, start - 1))
+                pos.chapter > 0 -> model.jump(Position(pos.chapter - 1, Int.MAX_VALUE))
+                else -> model.notify("已到全书开头")
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(color.background)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = style.margin.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { model.menu = !model.menu },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(chapter.title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = color.onSurfaceVariant)
+                Icon(Icons.Default.MoreVert, "阅读菜单", Modifier.size(20.dp), tint = color.onSurfaceVariant)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }.testTag("readerPage")) {
+                if (layout != null) {
+                    val contents = remember(layout, page) { layout.contents(page) }
+                    val ink = color.onBackground.toArgb()
+                    AndroidView(
+                        factory = { PageText(it) },
+                        modifier = Modifier.fillMaxSize().semantics {
+                            customActions = listOf(
+                                CustomAccessibilityAction("上一页") { turn(-1); true },
+                                CustomAccessibilityAction("下一页") { turn(1); true },
+                                CustomAccessibilityAction("阅读菜单") { model.menu = true; true }
+                            )
+                        },
+                        update = { view ->
+                            view.display(contents, metrics, ink)
+                            view.turn = ::turn
+                            view.tap = { x, _ ->
+                                when {
+                                    model.menu -> model.menu = false
+                                    x < area.width * .3f -> turn(-1)
+                                    x > area.width * .70f -> turn(1)
+                                    else -> model.menu = true
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { model.menu = !model.menu },
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                val chapterPercent = if (endsChapter) 1f else pageStart.toFloat() / chapter.text.length.coerceAtLeast(1)
+                Text("本章 " + percent(chapterPercent), fontSize = 12.sp, color = color.onSurfaceVariant)
+                Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color.onSurfaceVariant)
+            }
+        }
+        if (model.menu) {
+            ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
+            ReaderBottom(model, loaded, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+@Composable
+fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
+    Surface(modifier.fillMaxWidth(), shadowElevation = 4.dp) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = model::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "回到书架") }
+            Text(loaded.book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium)
+            if (loaded.book.format == "TXT") {
+                TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReaderBottom(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
+    val chapter = model.position.chapter
+    Surface(modifier.fillMaxWidth(), shadowElevation = 8.dp) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = chapter > 0, onClick = { model.jump(Position(chapter - 1)) }) { Text("上一章") }
+                Text(loaded.doc.chapters[chapter].title, Modifier.weight(1f), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                TextButton(enabled = chapter < loaded.doc.chapters.lastIndex,
+                    onClick = { model.jump(Position(chapter + 1)) }) { Text("下一章") }
+            }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceAround) {
+                MenuAction("目录", { Icon(Icons.AutoMirrored.Filled.List, null) }) { model.panel = Panel.Contents }
+                MenuAction("排版", { Text("Aa", fontSize = 19.sp, lineHeight = 23.sp) }) { model.panel = Panel.Typeset }
+                MenuAction("收起", { Icon(Icons.Default.KeyboardArrowDown, null) }) { model.menu = false }
+            }
+        }
+    }
+}
+
+@Composable
+fun RowScope.MenuAction(label: String, icon: @Composable () -> Unit, action: () -> Unit) {
+    Column(Modifier.weight(1f).clickable(onClick = action).padding(vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) { icon() }
+        Text(label, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+    }
+}

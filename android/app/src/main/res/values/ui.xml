@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">静读</string>
+    <style name="Theme.QuietReader" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F4EC</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F6F4EC</item>
+        <item name="android:statusBarColor">#F6F4EC</item>
+        <item name="android:colorAccent">#2E5641</item>
+    </style>
+</resources>

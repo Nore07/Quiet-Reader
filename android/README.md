@@ -1,0 +1,27 @@
+# 静读 · Android
+
+这是独立的 Kotlin / Jetpack Compose 工程。Android 8.0 起可用，开发环境使用 JDK 17、Android SDK 36 和仓库里的 Gradle Wrapper。电脑端的 Python 环境、书库及设置不参与构建。
+
+## 本地运行
+
+在本目录打开 PowerShell，配置好 JAVA_HOME 和 ANDROID_HOME 后运行以下命令。
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+adb -d install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
+
+包名后缀 `.dev` 的「静读」供内部试读，使用本机 Android 调试签名。首次打开可读内置的《渡口来信》，也可使用系统文件选择器导入 TXT。点屏幕两侧或横向滑动翻页，点中间调出目录和排版。手机系统的安装确认需要在设备上完成。保留同一个签名和包名以便覆盖升级。
+
+## 数据与验证
+
+书籍副本和 Room 数据库保存在应用私有目录。按原文件内容的 SHA-256 区分书籍，重命名不影响去重。阅读位置按章节、UTF-16 偏移和短引文保存。支持 UTF-8、UTF-16、GBK 和 GB18030。应用没有网络和公共存储权限，无需账号。请保留原件，卸载会清除应用数据。
+
+```powershell
+.\gradlew.bat :app:testQaUnitTest :app:lintDebug :app:assembleQa :app:assembleQaAndroidTest
+adb -d install -r -t .\app\build\outputs\apk\qa\app-qa.apk
+adb -d install -r -t .\app\build\outputs\apk\androidTest\qa\app-qa-androidTest.apk
+adb -d shell am instrument -w com.nore07.quietreader.qa.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`testQaUnitTest` 在电脑上用 Robolectric 运行纯逻辑与共享的 Android 测试。首次解析测试依赖需要联网。手机端「静读验证」使用独立的 `.qa` 包和试验数据。仅在传入 `-e evidence true` 时将验证应用窗口的截图写入其私有缓存，不读取桌面或其他应用。

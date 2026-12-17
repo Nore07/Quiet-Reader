@@ -1,0 +1,203 @@
+package com.nore07.quietreader
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+
+@Composable
+fun ShelfScreen(model: ReaderModel, books: List<Book>, add: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("静读", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, color = colors.primary)
+            Spacer(Modifier.weight(1f))
+            if (books.isNotEmpty()) IconButton(onClick = add, enabled = !model.working) {
+                Icon(Icons.Default.Add, "导入书籍", tint = colors.onBackground)
+            }
+            IconButton(onClick = { model.panel = Panel.Settings }) {
+                Icon(Icons.Default.Settings, "设置", tint = colors.onBackground)
+            }
+        }
+        if (books.isEmpty()) {
+            EmptyShelf(model, add)
+        } else {
+            val latest = books.firstOrNull { it.opened > 0 }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(96.dp), modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(15.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                if (latest != null) item(span = { GridItemSpan(maxLineSpan) }) {
+                    ContinueCard(latest) { model.open(latest.id) }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("全部书籍", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = colors.onBackground)
+                        Spacer(Modifier.width(8.dp))
+                        Text(books.size.toString() + " 本", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    }
+                }
+                items(books, key = { it.id }) { book ->
+                    Column(Modifier.clip(RoundedCornerShape(6.dp)).clickable { model.open(book.id) }) {
+                        Cover(book, Modifier.fillMaxWidth().aspectRatio(0.71f))
+                        Text(book.title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.onBackground,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.dp))
+                        Text(if (book.opened == 0L) "未开始" else percent(book.progress),
+                            fontSize = 12.sp, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyShelf(model: ReaderModel, add: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.widthIn(max = 308.dp).fillMaxWidth().aspectRatio(1.68f)
+                .clip(RoundedCornerShape(36.dp))) {
+                RiverScene(Modifier.fillMaxSize(), Color(0xff799686), Color(0xff284d42))
+            }
+            Spacer(Modifier.height(36.dp))
+            Text("书架还是空的", fontSize = 23.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            Text("导入手机里的 TXT，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
+            Spacer(Modifier.height(32.dp))
+            Button(onClick = add, enabled = !model.working, modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
+                Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("导入书籍", fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = model::sample, enabled = !model.working) {
+                Text("试读《渡口来信》", fontSize = 15.sp)
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(book: Book, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = open, shape = RoundedCornerShape(22.dp), color = colors.primaryContainer) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(book, Modifier.width(82.dp).height(114.dp))
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text("继续阅读", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.onPrimaryContainer)
+                Text(book.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 5.dp))
+                Text(book.chapterTitle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(progress = { book.progress }, modifier = Modifier.weight(1f).height(4.dp),
+                        trackColor = colors.primary.copy(alpha = .15f), drawStopIndicator = {})
+                    Text(percent(book.progress), Modifier.padding(start = 10.dp), fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, null,
+                Modifier.background(colors.primary, CircleShape).padding(6.dp).size(18.dp), tint = colors.onPrimary)
+        }
+    }
+}
+
+private val coverPairs = listOf(
+    Color(0xff799686) to Color(0xff244b40), Color(0xffb67e64) to Color(0xff703f39),
+    Color(0xff849fba) to Color(0xff354662), Color(0xff957f9a) to Color(0xff54445f),
+    Color(0xffb09a66) to Color(0xff635330), Color(0xff59978f) to Color(0xff194e51)
+)
+
+@Composable
+fun Cover(book: Book, modifier: Modifier) {
+    val (light, deep) = coverPairs[book.id.take(2).toInt(16) % coverPairs.size]
+    Box(modifier.clip(RoundedCornerShape(4.dp, 9.dp, 9.dp, 4.dp))) {
+        RiverScene(Modifier.fillMaxSize(), light, deep)
+        Box(Modifier.fillMaxHeight().width(9.dp).background(Brush.horizontalGradient(
+            listOf(Color.Black.copy(.22f), Color.White.copy(.13f), Color.Transparent))))
+        Text(book.format, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 7.dp),
+            fontSize = 9.sp, color = Color.White.copy(.9f), fontWeight = FontWeight.Medium)
+        Text(book.title, Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 6.dp, bottom = 12.dp),
+            fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color(0xfffff7e4))
+    }
+}
+
+@Composable
+private fun RiverScene(modifier: Modifier, light: Color, deep: Color) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.verticalGradient(listOf(light, Color(0xffedd9b3), deep), endY = h * .94f))
+        drawCircle(Color(0xffffe7ac), minOf(w, h) * .105f, Offset(w * .7f, h * .27f))
+        fun hill(y: Float, z: Float, color: Color, reverse: Boolean) {
+            val path = Path().apply {
+                val x = if (reverse) w else 0f
+                val dx = if (reverse) -w else w
+                moveTo(x, h * y)
+                cubicTo(x + dx * .19f, h * (y - .16f), x + dx * .23f, h * (y + .11f), x + dx * .56f, h * z)
+                cubicTo(x + dx * .77f, h * (z - .08f), x + dx * .86f, h * (z + .05f), x + dx, h * (z + .03f))
+                lineTo(x + dx, h); lineTo(x, h); close()
+            }
+            drawPath(path, color)
+        }
+        hill(.32f, .42f, light.copy(.66f), false)
+        hill(.4f, .51f, deep.copy(.57f), true)
+        hill(.48f, .60f, deep.copy(.86f), false)
+        drawRect(Brush.verticalGradient(listOf(light, deep), h * .58f, h * .91f),
+            Offset(0f, h * .58f), size.copy(height = h * .42f))
+        repeat(14) { i ->
+            val x = w * (.7f + ((i * 7 % 11) - 5) * .018f)
+            val y = h * (.60f + .017f * i)
+            drawLine(Color(0xffffeabe).copy(.52f - i * .026f), Offset(x - w * .045f, y),
+                Offset(x + w * .04f, y), (h * .005f).coerceAtLeast(1f))
+        }
+        if (w > h) {
+            val boat = Path().apply {
+                moveTo(.21f*w,.72f*h)
+                quadraticTo(.31f*w,.75f*h,.41f*w,.71f*h)
+                lineTo(.38f*w,.76f*h); lineTo(.245f*w,.76f*h); close()
+            }
+            drawPath(boat, deep)
+            drawLine(deep, Offset(.31f*w,.72f*h), Offset(.31f*w,.46f*h), w*.006f)
+            val sail = Path().apply {
+                moveTo(.3f*w,.49f*h); lineTo(.3f*w,.69f*h)
+                quadraticTo(.24f*w,.69f*h,.22f*w,.67f*h); close()
+            }
+            drawPath(sail, Color(0xfffcf1d4))
+            drawLine(Color.White.copy(.45f), Offset(.24f*w,.79f*h), Offset(.37f*w,.79f*h), h*.005f)
+        }
+    }
+}
+
+fun percent(fraction: Float): String = (if (fraction >= 1f) 100 else (fraction * 100).roundToInt().coerceIn(0, 99)).toString() + "%"
