@@ -4,7 +4,10 @@ from functools import lru_cache
 import hashlib
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen,
+    QPixmap, QPixmapCache, QTextLayout, QTextOption,
+)
 
 _COVER_THEMES = (
     ("#395246", "#23362d", "#eff1e8", "#a9c7ad"),  # deep pine
@@ -78,6 +81,33 @@ def render_cover_pixmap(
     return _cached_typographic_cover(title or "Untitled", author or "", fmt or "", width, height, radius, scale, mini)
 
 
+def _cover_title_lines(title: str, font: QFont, width: int) -> list[str]:
+    """Wrap two complete lines, then elide the remaining text on the third."""
+    text = " ".join(title.split())
+    layout = QTextLayout(text, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    # QTextLine's character offsets are UTF-16 code units.
+    encoded = text.encode("utf-16-le")
+    lines = []
+    layout.beginLayout()
+    for _ in range(3):
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(width)
+        start = 2 * line.textStart()
+        if len(lines) == 2:
+            rest = encoded[start:].decode("utf-16-le")
+            lines.append(QFontMetrics(font).elidedText(rest, Qt.TextElideMode.ElideRight, width))
+        else:
+            end = start + 2 * line.textLength()
+            lines.append(encoded[start:end].decode("utf-16-le").strip())
+    layout.endLayout()
+    return lines
+
+
 @lru_cache(maxsize=256)
 def _cached_typographic_cover(
     title: str,
@@ -131,57 +161,44 @@ def _cached_typographic_cover(
         painter.setBrush(hill_color)
         painter.drawPath(hill)
     else:
-        # Format badge at top-right (EPUB / PDF / TXT)
         if fmt:
-            badge_font = QFont("Segoe UI Variable Text", 8)
+            badge_font = QFont("Segoe UI")
+            badge_font.setPixelSize(11)
             badge_font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(badge_font)
-            fm_badge = painter.fontMetrics()
-            badge_text = fmt.upper()[:4]
-            bw = fm_badge.horizontalAdvance(badge_text) + 12
-            bh = 18
-            bx = width - bw - 10
-            by = 10
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 68))
-            painter.drawRoundedRect(QRectF(bx, by, bw, bh), 4.0, 4.0)
-            painter.setPen(QColor(255, 255, 255, 225))
-            painter.drawText(QRectF(bx, by, bw, bh), Qt.AlignmentFlag.AlignCenter, badge_text)
+            painter.setPen(fg_color)
+            painter.drawText(
+                QRectF(12, 11, width - 25, 18),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, fmt.upper()[:4],
+            )
 
-        # Left vertical editorial accent rule + serif title block near lower half
-        rule_x = 15.0
-        rule_top = height * 0.52
-        rule_bottom = height - 16.0
-        accent_rule = QColor(accent_hex)
-        accent_rule.setAlpha(140)
-        painter.setPen(QPen(accent_rule, 2.0))
-        painter.drawLine(int(rule_x), int(rule_top), int(rule_x), int(rule_bottom))
-
-        title_font = QFont("Noto Serif SC")
-        title_font.setPixelSize(16)
+        usable = width - 29
+        author = author.strip()
+        title_font = QFont("Microsoft YaHei UI")
         title_font.setWeight(QFont.Weight.DemiBold)
+        for px in (17, 16, 15, 14):
+            title_font.setPixelSize(px)
+            lines = _cover_title_lines(title, title_font, usable)
+            if len(lines) < 2 or (len(lines[-1]) > 1 and not lines[-1].endswith("…")):
+                break
         painter.setFont(title_font)
+        pitch = painter.fontMetrics().height() + 3
+        top = height - 18 - (20 if author else 0) - len(lines) * pitch
+        painter.fillRect(QRectF(15, top - 13, 18, 1.5), accent_color)
         painter.setPen(fg_color)
-        title_rect = QRectF(23.0, rule_top - 2.0, width - 33.0, (rule_bottom - rule_top) - 18.0)
-        painter.drawText(
-            title_rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom | Qt.TextFlag.TextWordWrap,
-            title[:36],
-        )
-
-        sub_font = QFont("Segoe UI Variable Text")
-        sub_font.setPixelSize(10)
-        painter.setFont(sub_font)
-        sub_color = QColor(fg_hex)
-        sub_color.setAlpha(185)
-        painter.setPen(sub_color)
-        sub_text = author.strip() if author.strip() else (fmt.upper() if fmt else "")
-        sub_rect = QRectF(23.0, rule_bottom - 15.0, width - 33.0, 15.0)
-        painter.drawText(
-            sub_rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            painter.fontMetrics().elidedText(sub_text, Qt.TextElideMode.ElideRight, int(sub_rect.width())),
-        )
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        for line in lines:
+            painter.drawText(QRectF(15, top, usable, pitch), align, line)
+            top += pitch
+        if author:
+            sub_font = QFont("Microsoft YaHei UI")
+            sub_font.setPixelSize(11)
+            painter.setFont(sub_font)
+            painter.setPen(accent_color)
+            painter.drawText(
+                QRectF(15, height - 33, usable, 17), align,
+                painter.fontMetrics().elidedText(author, Qt.TextElideMode.ElideRight, usable),
+            )
 
     painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
     painter.setBrush(Qt.BrushStyle.NoBrush)

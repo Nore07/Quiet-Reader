@@ -66,7 +66,8 @@ class _CoverCache:
 class BookItemDelegate(QStyledItemDelegate):
     """Dual-mode delegate rendering either a Cover Grid card or a compact List row with a '···' menu trigger."""
 
-    GRID_CARD_SIZE = QSize(156, 232)
+    GRID_CARD_HEIGHT = 232
+    GRID_MIN_WIDTH = 140
     LIST_ROW_HEIGHT = 64
 
     def __init__(self, cover_cache: _CoverCache, parent=None):
@@ -88,7 +89,8 @@ class BookItemDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         if self._mode == "grid":
-            return self.GRID_CARD_SIZE
+            # Keep the cover portrait-shaped even just before a column fits.
+            return QSize(min(176, self.parent().gridSize().width()), self.GRID_CARD_HEIGHT)
         return QSize(max(180, option.rect.width()), self.LIST_ROW_HEIGHT)
 
     def paint(self, painter, option, index):
@@ -302,6 +304,20 @@ class DraggableBookListWidget(QListWidget):
     """Unified Grid/List book view supporting multi-book drag-out and card '···' menu clicks."""
 
     more_menu_requested = Signal(QListWidgetItem, QPoint)
+
+    def fit_grid(self):
+        if self.viewMode() != self.ViewMode.IconMode:
+            return
+        # Leave room for Qt's grid insets and the vertical scrollbar.
+        width = max(BookItemDelegate.GRID_MIN_WIDTH, self.viewport().width() - 10)
+        columns = max(1, width // BookItemDelegate.GRID_MIN_WIDTH)
+        size = QSize(width // columns, BookItemDelegate.GRID_CARD_HEIGHT)
+        if size != self.gridSize():
+            self.setGridSize(size)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_grid()
 
     def startDrag(self, supported_actions):
         book_ids = [
@@ -637,7 +653,7 @@ class ShelfPanel(QWidget):
         # ---- Left slim category navigation rail ----
         self.rail = QFrame(self)
         self.rail.setObjectName("shelfRail")
-        self.rail.setFixedWidth(196)
+        self.rail.setFixedWidth(178)
         rail_layout = QVBoxLayout(self.rail)
         rail_layout.setContentsMargins(8, 10, 8, 10)
         rail_layout.setSpacing(4)
@@ -823,8 +839,8 @@ class ShelfPanel(QWidget):
             self.book_view.setWrapping(True)
             self.book_view.setResizeMode(QListWidget.ResizeMode.Adjust)
             self.book_view.setMovement(QListWidget.Movement.Static)
-            self.book_view.setSpacing(10)
-            self.book_view.setGridSize(BookItemDelegate.GRID_CARD_SIZE)
+            self.book_view.setSpacing(0)
+            self.book_view.fit_grid()
         else:
             self.book_view.setGridSize(QSize())
             self.book_view.setViewMode(QListWidget.ViewMode.ListMode)
@@ -858,7 +874,7 @@ class ShelfPanel(QWidget):
         self.category_delete.setToolTip(tr("删除分类", language))
         self.category_delete.setAccessibleName(tr("删除分类", language))
         self.category_list.setToolTip(tr("将右侧书籍拖到分类上即可快速移动。", language))
-        self.search_input.setPlaceholderText(tr("搜索书名或作者…", language))
+        self.search_input.setPlaceholderText(tr("搜索书名或作者", language))
         self.grid_btn.setToolTip(tr("网格视图", language))
         self.grid_btn.setAccessibleName(tr("网格视图", language))
         self.list_btn.setToolTip(tr("列表视图", language))
@@ -866,7 +882,7 @@ class ShelfPanel(QWidget):
         sort_labels = ("按最近阅读", "按书名", "按阅读进度")
         for idx, source in enumerate(sort_labels):
             self.sort_combo.setItemText(idx, tr(source, language))
-        self.footer_hint.setText(tr("可直接拖入本地 TXT / EPUB / PDF 文件导入书架", language))
+        self.footer_hint.setText(tr("拖入 TXT、EPUB 或 PDF 即可添加", language))
         self._refresh_lists()
 
     def refresh(self, records, categories, category_for_path, language=None):
@@ -1100,11 +1116,6 @@ class ShelfPanel(QWidget):
 
             summary = " · ".join(part for part in (detail, list_progress_label) if part)
             item = QListWidgetItem(f"{title}\n{summary}")
-            if self._view_mode == "grid":
-                item.setSizeHint(BookItemDelegate.GRID_CARD_SIZE)
-            else:
-                item.setSizeHint(QSize(0, BookItemDelegate.LIST_ROW_HEIGHT))
-
             item.setData(Qt.ItemDataRole.UserRole, record.get("id", ""))
             item.setData(_BOOK_TITLE_ROLE, title)
             item.setData(_BOOK_DETAIL_ROLE, detail)

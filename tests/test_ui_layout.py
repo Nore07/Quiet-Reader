@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -250,3 +250,56 @@ def test_inline_search_empty_and_navigation_states(window, tmp_path, app):
     assert window.search_bar.isVisible()
     window.search_close_button.click()
     assert not window._search_active and not window.search_bar.isVisible()
+
+
+def test_grid_uses_available_width_and_keeps_the_current_book(window, tmp_path, monkeypatch):
+    paths = [tmp_path / f"车站来信第{index}卷.txt" for index in range(12)]
+    for path in paths:
+        path.write_text("第一章\n潮水退了，车就来了。", encoding="utf-8")
+    window.add_book_paths(paths)
+    window.show_shelf_page()
+    shelf = window.shelf
+    shelf._select_scope("all")
+    view = shelf.book_view
+    original = view.item(2)
+    book_id = original.data(Qt.ItemDataRole.UserRole)
+    view.setCurrentItem(original)
+    for width, columns in ((800, 4), (380, 2), (490, 3), (800, 4)):
+        window.resize(width, 650)
+        QTest.qWait(70)
+        rects = [view.visualItemRect(view.item(i)) for i in range(columns + 1)]
+        assert rects[0].top() == rects[-2].top() < rects[-1].top()
+        assert rects[-2].right() < view.viewport().width()
+        assert view.viewport().width() - rects[-2].right() < 24
+        assert view.currentItem() is original
+        assert not view.horizontalScrollBar().isVisible()
+    clicks = []
+    monkeypatch.setattr(shelf, "_show_book_context_menu", lambda view, pos: clicks.append(view.itemAt(pos)))
+    more = shelf._book_delegate.more_button_rect(view.visualItemRect(original))
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=more.center())
+    assert clicks == [original]
+    shelf.list_btn.click()
+    QTest.qWait(50)
+    assert view.visualItemRect(view.item(0)).height() == shelf._book_delegate.LIST_ROW_HEIGHT
+    assert view.currentItem().data(Qt.ItemDataRole.UserRole) == book_id
+    shelf.grid_btn.click()
+    QTest.qWait(50)
+    assert view.visualItemRect(view.item(0)).top() == view.visualItemRect(view.item(3)).top()
+    assert view.currentItem().data(Qt.ItemDataRole.UserRole) == book_id
+
+
+def test_cover_title_wraps_without_partial_lines_or_broken_unicode(app):
+    from quietreader.ui.covers import _cover_title_lines
+
+    font = QFont("Microsoft YaHei UI")
+    font.setPixelSize(15)
+    metrics = QFontMetrics(font)
+    title = "远行的人寄来一封没有落款的信"
+    for text in (title, "灯塔\U0001f30a与车站", "QuietReader", "短篇"):
+        lines = _cover_title_lines(text, font, 104)
+        assert "".join(lines) == text and 1 <= len(lines) <= 3
+        assert all(metrics.horizontalAdvance(line) <= 104 for line in lines)
+    for text in (title * 10, "WayToTheSea" * 20, "Sea and Sky " * 20):
+        lines = _cover_title_lines(text, font, 104)
+        assert len(lines) == 3 and lines[-1].endswith("…")
+        assert all(metrics.horizontalAdvance(line) <= 104 for line in lines)
