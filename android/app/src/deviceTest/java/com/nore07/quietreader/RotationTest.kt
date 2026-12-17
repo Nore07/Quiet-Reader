@@ -2,8 +2,12 @@ package com.nore07.quietreader
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.view.ViewGroup
 import androidx.compose.ui.test.*
+import androidx.core.view.descendants
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,8 +26,21 @@ class RotationTest : ReaderDriver() {
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE to Configuration.ORIENTATION_LANDSCAPE,
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to Configuration.ORIENTATION_PORTRAIT
             )) {
-                ui.runOnIdle { ui.activity.requestedOrientation = request }
-                waitFor { ui.activity.resources.configuration.orientation == expected && page()?.text?.contains("𠮷") == true }
+                val previous = ui.runOnIdle { ui.activity }
+                val rotating = previous.resources.configuration.orientation != expected
+                ui.runOnUiThread { previous.requestedOrientation = request }
+                // During recreation a nested Espresso idle wait can block the outer timeout.
+                // Read the resumed activity directly until the new layout displays the original quote.
+                ui.waitUntil(15_000) {
+                    ui.runOnUiThread {
+                        val current = ActivityLifecycleMonitorRegistry.getInstance()
+                            .getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().singleOrNull()
+                        current != null && (!rotating || current !== previous) &&
+                            current.resources.configuration.orientation == expected &&
+                            (current.window.decorView as ViewGroup).descendants.filterIsInstance<PageText>()
+                                .any { it.isAttachedToWindow && it.text.contains("𠮷") }
+                    }
+                }
                 ui.runOnIdle {
                     assertEquals(p, model.position)
                     assertEquals(Paper.Night, model.appearance.paper)
