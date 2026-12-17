@@ -1,7 +1,7 @@
 package com.nore07.quietreader
 
+import android.app.ActivityManager
 import android.app.Application
-import android.content.ComponentCallbacks2
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,9 +14,20 @@ class QuietApplication : Application() {
     val writes = CoroutineScope(SupervisorJob() + io)
     val library by lazy { Library(File(filesDir, "books"), database) }
 
+    override fun onCreate() {
+        super.onCreate()
+        configureCaches(getSystemService(ActivityManager::class.java)?.isLowRamDevice == true)
+    }
+
+    internal fun configureCaches(lowRam: Boolean) {
+        EpubImages.configureCache(lowRam)
+        PdfBook.configureCache(lowRam)
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        // Includes running-low callbacks from older devices and UI_HIDDEN on current Android.
+        if (level > 0) {
             EpubImages.clear()
             PdfBook.clear()
         }

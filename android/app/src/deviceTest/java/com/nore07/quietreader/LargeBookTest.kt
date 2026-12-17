@@ -45,11 +45,14 @@ class LargeBookTest : ReaderDriver() {
     }
 
     @Test fun coldText() {
+        val separateProcess = pref.contains("large") &&
+            InstrumentationRegistry.getArguments().getString("class")?.endsWith("LargeBookTest#coldText") == true
         val begun = SystemClock.elapsedRealtime()
         loadText()
         val visible = SystemClock.elapsedRealtime()
         val age = visible - android.os.Process.getStartElapsedRealtime()
-        report("cold process to first page = $age ms, book open = " + (visible - begun) + " ms")
+        val prefix = if (separateProcess) "cold process to first page = $age ms, " else ""
+        report(prefix + "book open = " + (visible - begun) + " ms")
         ui.runOnIdle { model.closeBook() }
     }
 

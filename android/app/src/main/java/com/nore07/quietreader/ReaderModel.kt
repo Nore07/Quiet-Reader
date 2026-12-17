@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 
 enum class Panel {
     Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber,
-    Terms, EditTerm, PickAlias, TermCard, Inherit, Restore
+    Terms, EditTerm, PickAlias, TermCard, Inherit, Restore, Licenses
 }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
 

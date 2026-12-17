@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,16 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
     when (panel) {
+        Panel.Licenses -> {
+            PanelTitle("开源许可", model)
+            val resources = LocalContext.current.resources
+            val notices = remember(resources) {
+                resources.openRawResource(R.raw.third_party_notices).bufferedReader().use { it.readText() }
+            }
+            Text(notices, fontSize = 14.sp, lineHeight = 21.sp, modifier = Modifier.fillMaxWidth()
+                .fillMaxHeight(.78f).verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 28.dp))
+        }
         Panel.Contents -> if (loaded != null) {
             PanelTitle("目录", model)
             val entries = loaded.doc.contents
@@ -44,6 +55,15 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
                     Text("本地书库", fontWeight = FontWeight.SemiBold)
                     Text("导入时会在应用内保存一份副本，原文件保持不变。卸载前请妥善保存原书和阅读记录。",
                         modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    val context = LocalContext.current
+                    val version = remember(context) {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("静读 " + version, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp)
+                        TextButton(onClick = { model.panel = Panel.Licenses }) { Text("开源许可") }
+                    }
                 }
             }
         }

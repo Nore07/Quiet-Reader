@@ -81,7 +81,7 @@ private fun QuietReader(model: ReaderModel) {
         } else key(loaded.book.id, loaded.book.encoding) {
             ReadingScreen(model, loaded)
         }
-        if (model.working) {
+        if (model.working && model.panel == null) {
             Surface(modifier = Modifier.align(Alignment.Center), shape = RoundedCornerShape(22.dp),
                 shadowElevation = 6.dp) {
                 Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {

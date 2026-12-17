@@ -1,6 +1,10 @@
 package com.nore07.quietreader
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -12,7 +16,7 @@ data class Loaded(val book: Book, val doc: Document, val source: File, val dupli
 class Library(
     private val directory: File,
     val db: ReaderDatabase,
-    private val availableBytes: () -> Long = { directory.usableSpace }
+    private val createOutput: (File) -> FileOutputStream = { it.outputStream() }
 ) {
     companion object {
         const val MAX_BYTES = 24 * 1024 * 1024
@@ -36,9 +40,7 @@ class Library(
         try {
             val md = MessageDigest.getInstance("SHA-256")
             val isPdf = label.endsWith(".pdf", ignoreCase = true)
-            // Capture the copy budget once. Concurrent changes can still make write/sync fail.
-            val budget = availableBytes()
-            tmp.outputStream().use { out ->
+            createOutput(tmp).use { out ->
                 val block = ByteArray(64 * 1024)
                 var size = 0L
                 while (true) {
@@ -47,7 +49,6 @@ class Library(
                     size += n
                     if (isPdf) require(size <= MAX_PDF_BYTES) { "PDF 超过 128 MiB，请分卷阅读" }
                     else require(size <= MAX_BYTES) { "TXT 和 EPUB 单本最多 24 MiB" }
-                    require(size <= budget) { "手机存储空间不足，未导入这本书" }
                     md.update(block, 0, n)
                     out.write(block, 0, n)
                 }
@@ -72,6 +73,13 @@ class Library(
                 throw failure
             }
             Loaded(record, doc, target, prior != null && !prior.removed)
+        } catch (error: IOException) {
+            // Free space can change between a preflight and the actual write or fsync.
+            if (generateSequence<Throwable>(error) { it.cause }.take(8)
+                    .any { it is ErrnoException && it.errno == OsConstants.ENOSPC }) {
+                throw IllegalArgumentException("手机存储空间不足，未导入这本书", error)
+            }
+            throw error
         } finally {
             tmp.delete()
         }

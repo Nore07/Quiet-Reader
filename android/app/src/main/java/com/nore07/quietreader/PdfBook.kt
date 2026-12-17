@@ -39,6 +39,11 @@ object PdfBook {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     val cacheBytes get() = cache.size()
+    internal val cacheLimit get() = cache.maxSize()
+    @Synchronized internal fun configureCache(lowRam: Boolean) {
+        clear()
+        cache.resize(if (lowRam) MAX_CACHE / 2 else MAX_CACHE)
+    }
     fun clear() = cache.evictAll()
 
     private fun <T> withRenderer(file: File, action: (PdfRenderer) -> T): T {
@@ -94,7 +99,8 @@ object PdfBook {
         val key = file.absolutePath + "@" + file.lastModified() + ":" + index + ":" + viewport
         if (view == PdfView()) cache.get(key)?.let { return it }
         val pixels = viewport.width.toDouble() * viewport.height
-        val downsample = min(1f, sqrt(MAX_PIXELS / pixels).toFloat())
+        val pixelLimit = if (cacheLimit < MAX_CACHE) MAX_PIXELS / 2 else MAX_PIXELS
+        val downsample = min(1f, sqrt(pixelLimit / pixels).toFloat())
         val w = (viewport.width * downsample).roundToInt().coerceAtLeast(1)
         val h = (viewport.height * downsample).roundToInt().coerceAtLeast(1)
         val bitmap = withRenderer(file) { renderer ->

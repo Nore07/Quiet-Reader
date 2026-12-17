@@ -1,6 +1,8 @@
 package com.nore07.quietreader
 
 import android.content.Context
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,6 +12,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -64,7 +67,16 @@ class LibraryTest {
         val loaded = library.importBook("留在原处.txt", "这是原文".byteInputStream())
         library.save(loaded.book.id, loaded.doc, Position(0, 2))
         val before = db.books().records()
-        val almostFull = Library(directory, db) { 65_536L }
+        val almostFull = Library(directory, db) { temp ->
+            object : FileOutputStream(temp) {
+                override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                    if (channel.position() >= 65_536L) {
+                        throw IOException(ErrnoException("write", OsConstants.ENOSPC))
+                    }
+                    super.write(bytes, offset, count)
+                }
+            }
+        }
         val error = assertThrows(IllegalArgumentException::class.java) {
             almostFull.importBook("新书.txt", ByteArray(90_000) { 65 }.inputStream())
         }

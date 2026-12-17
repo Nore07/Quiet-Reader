@@ -30,7 +30,7 @@ android {
     testBuildType = "qa"
     // Run the same instrumented flows locally before requesting another device install.
     sourceSets.getByName("testQa").java.srcDir("src/androidTest/java")
-    sourceSets.getByName("androidTest").java.srcDir("src/deviceTest/java")
+    sourceSets.getByName("androidTest").java.srcDirs("src/deviceTest/java", "src/test/java")
     if (readiumTrial) {
         sourceSets.getByName("qa") {
             manifest.srcFile("../readium-trial/AndroidManifest.xml")

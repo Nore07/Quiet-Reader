@@ -17,10 +17,16 @@ import kotlin.math.roundToInt
 
 /** Keep compressed entries on disk. Only visible illustrations and shelf covers are decoded. */
 object EpubImages {
-    private val cached = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    private const val MAX_CACHE = 8 * 1024 * 1024
+    private val cached = object : LruCache<String, Bitmap>(MAX_CACHE) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
+    internal val cacheLimit get() = cached.maxSize()
+    internal fun configureCache(lowRam: Boolean) {
+        clear()
+        cached.resize(if (lowRam) MAX_CACHE / 2 else MAX_CACHE)
+    }
     fun clear() = cached.evictAll()
 
     private fun read(file: File, path: String, options: BitmapFactory.Options): Bitmap? =
@@ -45,8 +51,9 @@ object EpubImages {
         if (width <= 0 || height <= 0) return null
         val (w, h) = dimensions(file, path) ?: return null
         var sample = 1
+        val pixels = if (cacheLimit < MAX_CACHE) 700_000 else 1_400_000
         while ((w / sample > width * 2 || h / sample > height * 2) ||
-            (w.toLong() * h / sample / sample > 1_400_000)) sample *= 2
+            (w.toLong() * h / sample / sample > pixels)) sample *= 2
         return try {
             val bitmap = read(file, path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
             cached.put(key, bitmap)
