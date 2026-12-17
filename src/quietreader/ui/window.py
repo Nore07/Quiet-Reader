@@ -1295,6 +1295,8 @@ class MainWindow(QMainWindow):
         bookmark_layout.setSpacing(6)
         self.bookmarks = QListWidget()
         self.bookmarks.setAccessibleName("书签与笔记")
+        self.bookmarks.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.bookmarks.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.bookmarks.itemActivated.connect(self._bookmark_activated)
         self.bookmarks.itemClicked.connect(self._bookmark_activated)
         bookmark_layout.addWidget(self.bookmarks, 1)
@@ -3316,6 +3318,17 @@ class MainWindow(QMainWindow):
     def _chapter_activated(self, item):
         self._activate_navigation_item(item)
 
+    def _bookmark_excerpt(self, section, offset):
+        # Use the same Python text offset as bookmark navigation, independent of pagination.
+        start = max(0, min(offset, len(section.text)))
+        sample = section.text[start:start + 160]
+        if not sample.strip():
+            sample = section.text[max(0, start - 160):start]
+        text = sample.replace("\ufffc", " ").strip()
+        if not text:
+            return self.t("图片页" if "\ufffc" in sample else "暂无正文")
+        return " ".join(text.splitlines()[0].split())
+
     def _refresh_bookmarks(self):
         self.bookmarks.clear()
         if not self.book:
@@ -3323,10 +3336,17 @@ class MainWindow(QMainWindow):
             self.bookmark_remove_button.setEnabled(False)
             return
         records = self.store.state.get("bookmarks", {}).get(self.book.id, [])
+        sections = {s.id: s for s in self.book.sections} if records else {}
         for index, record in enumerate(records):
-            title = self.t("书签名称：{label}", label=record["label"])
-            note = record.get("note", "")
-            item = QListWidgetItem(title + (f"\n{note}" if note else ""))
+            section = sections.get(record["section_id"])
+            title = (section.title if section else record["label"]) or self.book.title
+            title = " ".join(title.split())
+            detail = record.get("note", "").strip()
+            if not detail:
+                detail = (self._bookmark_excerpt(section, record["offset"]) if section
+                          else self.t("书签目标不可用。"))
+            item = QListWidgetItem(title + "\n" + " ".join(detail.split()))
+            item.setToolTip("<qt>" + html_escape(title + "\n" + detail).replace("\n", "<br>") + "</qt>")
             item.setData(Qt.ItemDataRole.UserRole, index)
             self.bookmarks.addItem(item)
         self.bookmark_note_button.setEnabled(bool(records))
@@ -3370,7 +3390,7 @@ class MainWindow(QMainWindow):
         record = asdict(Bookmark(
             section_id=section.id,
             offset=offset,
-            label=f"{section.title} · {self.t('第 {page} 页', page=self.reader.page + 1)}",
+            label=section.title,
             note="",
             created=datetime.now(timezone.utc).isoformat(),
         ))
@@ -5050,6 +5070,10 @@ class MainWindow(QMainWindow):
             self.reading_tabs.setTabText(index, self.t(source))
         if hasattr(self, "toc_filter"):
             self.toc_filter.setPlaceholderText(self.t("筛选目录…"))
+        if self.bookmarks.count():
+            row = self.bookmarks.currentRow()
+            self._refresh_bookmarks()
+            self.bookmarks.setCurrentRow(row)
         if hasattr(self, "term_notes_filter"):
             self.term_notes_filter.setPlaceholderText(self.t("筛选词条…"))
             self._refresh_term_notes()

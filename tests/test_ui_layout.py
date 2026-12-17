@@ -281,6 +281,60 @@ def test_ctrl_f_does_not_leave_settings_and_still_finds_in_reader(window, tmp_pa
     assert window._search_active and window.search_input.hasFocus()
 
 
+def test_bookmarks_show_text_or_note_and_keep_the_anchor_after_resizing(window, tmp_path):
+    open_sample(window, tmp_path)
+    section = window.book.sections[0]
+    anchor = section.text.index("列车", len(section.text) // 2)
+    window.open_section(0, anchor)
+    QTest.qWait(160)
+    old_page = window.reader.page
+    window.add_bookmark()
+    item = window.bookmarks.item(0)
+    assert item.text().splitlines() == [section.title, "列车经过海边的车站。"]
+    stored = window.store.state["bookmarks"][window.book.id][0]
+    assert stored["offset"] == anchor and stored["label"] == section.title
+    window.open_section(1, 0)
+    window.resize(608, 490)
+    QTest.qWait(250)
+    QTest.mouseClick(window.bookmarks.viewport(), Qt.MouseButton.LeftButton,
+                     pos=window.bookmarks.visualItemRect(item).center())
+    assert window.section_index == 0 and window.reader.offset == anchor
+    assert window.reader.page != old_page and "第 " not in item.text()
+    note = "还有几站？\n" + "等下一班车。" * 90
+    window.set_bookmark_note(0, note)
+    QTest.qWait(60)
+    item = window.bookmarks.item(0)
+    assert item.text().count("\n") == 1 and item.text().splitlines()[1].startswith("还有几站？")
+    assert "等下一班车。" in item.toolTip()
+    assert not window.bookmarks.horizontalScrollBar().isVisible()
+    assert window.bookmarks.horizontalScrollBar().maximum() == 0
+    assert StateStore(tmp_path / "library").state["bookmarks"][window.book.id][0]["note"] == note
+    window.set_bookmark_note(0, "  ")
+    assert "列车经过海边的车站。" in window.bookmarks.item(0).text()
+
+
+def test_old_bookmark_labels_and_image_only_sections_need_no_migration(window, tmp_path):
+    open_sample(window, tmp_path)
+    records = [
+        dict(section_id=s.id, offset=0, label=f"{s.title} · 第 99 页", note="", created="old")
+        for s in window.book.sections
+    ]
+    records.append(dict(section_id="gone", offset=0, label="旧书签", note="旧笔记", created="old"))
+    window.store.state["bookmarks"][window.book.id] = records
+    window.book.sections[1].text = "\ufffc"
+    window._refresh_bookmarks()
+    window.reading_tabs.setCurrentIndex(window._tab_bookmarks)
+    QTest.qWait(80)
+    assert "第 99 页" not in window.bookmarks.item(0).text()
+    assert window.bookmarks.item(1).text().splitlines()[1] == "图片页"
+    assert "\ufffc" not in window.bookmarks.item(1).toolTip()
+    assert window.bookmarks.item(2).text() == "旧书签\n旧笔记"
+    assert window.bookmarks.horizontalScrollBar().maximum() == 0
+    assert window.save_state()
+    saved = StateStore(tmp_path / "library").state["bookmarks"][window.book.id]
+    assert saved == records and "第 99 页" in saved[0]["label"]
+
+
 def test_grid_uses_available_width_and_keeps_the_current_book(window, tmp_path, monkeypatch):
     paths = [tmp_path / f"车站来信第{index}卷.txt" for index in range(12)]
     for path in paths:
