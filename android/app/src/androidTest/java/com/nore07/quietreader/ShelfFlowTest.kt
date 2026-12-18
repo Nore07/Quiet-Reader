@@ -33,14 +33,15 @@ class ShelfFlowTest : ReaderDriver() {
         ui.waitUntil(5000) { ui.onAllNodesWithContentDescription("搜索书架").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("搜索书架").performClick()
         ui.onNodeWithTag("shelfQuery").performTextReplacement(title)
-        ui.onNodeWithContentDescription("整理《" + title + "》").performClick()
+        ui.onNodeWithContentDescription("整理《" + title + "》").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithTag("bookTitle").performTextReplacement("信使手记")
         ui.onNodeWithTag("bookCategory").performTextReplacement("游记")
         click("保存")
         waitFor { model.panel == null }
         ui.onNodeWithTag("shelfQuery").performTextReplacement("信使手记")
-        click("游记")
-        ui.onNodeWithContentDescription("整理《信使手记》").performClick()
+        ui.onNodeWithText("游记").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNode(hasText("游记") and isSelectable()).assertIsSelected()
+        ui.onNodeWithContentDescription("整理《信使手记》").performScrollTo().assertIsDisplayed().performClick()
         click("移出书架")
         click("取消")
         ui.onNodeWithContentDescription("关闭面板").performClick()

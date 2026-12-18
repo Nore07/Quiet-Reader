@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,13 @@ private fun QuietReader(model: ReaderModel, scan: ScanModel) {
         }
     }
     val loaded = model.active
+    val shelfState = rememberSaveableStateHolder()
+    var lifting by remember { mutableStateOf<LiftedBook?>(null) }
+    var lastRead by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(loaded, model.working) {
+        if (loaded != null) lastRead = loaded.book.id
+        if (loaded == null && !model.working) lifting = null
+    }
     LaunchedEffect(loaded?.book?.id, model.canUndoAlias) {
         if (!model.canUndoAlias && notices.currentSnackbarData?.visuals?.actionLabel == "撤销") {
             notices.currentSnackbarData?.dismiss()
@@ -82,9 +90,20 @@ private fun QuietReader(model: ReaderModel, scan: ScanModel) {
         if (loaded == null && scan.stage != null) {
             ScanScreen(scan)
         } else if (loaded == null) {
-            ShelfScreen(model, books, scan::show) { picker.launch(arrayOf("*/*")) }
+            shelfState.SaveableStateProvider("shelf") {
+                ShelfScreen(model, books, lastRead, scan::show, add = { picker.launch(arrayOf("*/*")) }) { volume ->
+                    if (!model.working) {
+                        lifting = volume
+                        model.open(volume.book.id)
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { lastRead = null }
         } else key(loaded.book.id, loaded.book.encoding) {
             ReadingScreen(model, loaded)
+            lifting?.takeIf { it.book.id == loaded.book.id }?.let { volume ->
+                OpenVolume(volume) { lifting = null }
+            }
         }
         if (model.working && model.panel == null) {
             Surface(modifier = Modifier.align(Alignment.Center), shape = RoundedCornerShape(22.dp),

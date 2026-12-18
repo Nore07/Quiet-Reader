@@ -2,6 +2,16 @@ package com.nore07.quietreader
 
 enum class ShelfOrder(val label: String) { Recent("最近阅读"), Added("最近导入"), Title("按书名") }
 
+internal data class ShelfRow(val category: String, val books: List<Book>, val sectionSize: Int)
+
+// Keep both sections and volumes in the order of the user's current sort.
+internal fun shelfRows(sortedBooks: List<Book>, columns: Int): List<ShelfRow> =
+    sortedBooks.groupBy { it.category }.flatMap { (category, section) ->
+        section.chunked(columns).mapIndexed { index, books ->
+            ShelfRow(category, books, if (index == 0) section.size else 0)
+        }
+    }
+
 fun filterShelf(books: List<Book>, query: String, category: String?, order: ShelfOrder): List<Book> {
     val keyword = query.trim()
     val filtered = books.filter {
