@@ -22,6 +22,16 @@ import kotlinx.coroutines.withContext
 
 private data class ScrollFrame(val first: Int, val offset: Int, val moving: Boolean, val end: Boolean)
 
+// The observer can be resumed by a background snapshot writer. Reading Android text layouts
+// and forcing a LazyColumn remeasure must always run on Android's UI thread.
+@Composable
+internal fun ReadingScrollEffect(state: LazyListState, model: ReaderModel, follow: suspend (Long) -> Unit) {
+    val seek = model.seekId
+    LaunchedEffect(state, seek) {
+        withContext(Dispatchers.Main.immediate) { follow(seek) }
+    }
+}
+
 /** Track gestures only after a seek has located its line. Do not quantize explicit bookmarks to line starts. */
 internal suspend fun LazyListState.trackReading(
     model: ReaderModel, loaded: Loaded, seek: Long, locate: (Int, Int, Boolean) -> Position?
@@ -54,8 +64,7 @@ internal fun VerticalText(
     val views = remember(state) { mutableStateMapOf<Int, PageText>() }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val seek = model.seekId
-    LaunchedEffect(state, seek) {
+    ReadingScrollEffect(state, model) { seek ->
         val target = model.position
         val n = slices.indexFor(target)
         val block = slices[n]
