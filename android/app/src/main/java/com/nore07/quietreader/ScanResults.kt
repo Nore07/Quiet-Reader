@@ -208,7 +208,7 @@ fun ScanResults(scan: ScanModel) {
                         Text(if (hidden > 0) "另有 $hidden 个已选文件被筛掉" else "可按组多选",
                             color = colors.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
                     }
-                    Button(onClick = { focus.clearFocus(); confirm = true }, enabled = selected.isNotEmpty(),
+                    QuietButton(onClick = { focus.clearFocus(); confirm = true }, enabled = selected.isNotEmpty(),
                         modifier = Modifier.then(if (compact) Modifier.fillMaxWidth() else Modifier.widthIn(min = 154.dp))
                             .heightIn(min = 48.dp).testTag("scanAdd")) {
                         Text("加入书架 (" + selected.size + ")", fontSize = 15.sp)
@@ -244,8 +244,8 @@ private fun FoundBookRow(item: FoundBook, preview: Bitmap?, selected: Boolean, i
     val unavailable = if (imported) "已在书架" else item.blocked
     val accent = when (item.format) {
         ScanFormat.EPUB -> colors.primary
-        ScanFormat.TXT -> if (colors.background.red > .55f) Color(0xff355f78) else Color(0xff9fc4dc)
-        ScanFormat.PDF -> if (colors.background.red > .55f) Color(0xff9c4f36) else Color(0xffe8b099)
+        ScanFormat.TXT -> if (colors.isNight) colors.secondary else Color(0xff355f78)
+        ScanFormat.PDF -> if (colors.isNight) colors.tertiary else Color(0xff9c4f36)
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp))
         .background(if (selected) colors.primaryContainer else colors.surface)

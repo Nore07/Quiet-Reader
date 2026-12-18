@@ -168,7 +168,8 @@ fun AppearanceControls(model: ReaderModel) {
 private fun RangeControl(label: String, value: Int, range: IntRange, suffix: String, update: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontWeight = FontWeight.Medium)
-        Slider(value.toFloat(), { update(it.toInt()) }, valueRange = range.first.toFloat()..range.last.toFloat(),
+        Slider(value.toFloat(), { update(it.toInt()) }, colors = quietSliderColors(),
+            valueRange = range.first.toFloat()..range.last.toFloat(),
             modifier = Modifier.weight(1f).padding(horizontal = 14.dp))
         Text(value.toString() + suffix, fontSize = 14.sp, modifier = Modifier.widthIn(min = 44.dp))
     }

@@ -166,14 +166,15 @@ private fun EmptyShelf(model: ReaderModel, scan: () -> Unit, add: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.widthIn(max = 308.dp).fillMaxWidth().aspectRatio(1.68f)
                 .clip(RoundedCornerShape(36.dp))) {
-                RiverScene(Modifier.fillMaxSize(), Color(0xff799686), Color(0xff284d42))
+                val (sky, water) = if (colors.isNight) nightCovers.first() else Color(0xff799686) to Color(0xff284d42)
+                RiverScene(Modifier.fillMaxSize(), sky, water)
             }
             Spacer(Modifier.height(36.dp))
             Text("书架还是空的", fontSize = 23.sp, color = colors.onBackground, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
             Text("导入 TXT、EPUB 或 PDF，在本机离线阅读", color = colors.onSurfaceVariant, fontSize = 14.sp)
             Spacer(Modifier.height(32.dp))
-            Button(onClick = add, enabled = !model.working, modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
+            QuietButton(onClick = add, enabled = !model.working, modifier = Modifier.widthIn(min = 184.dp).heightIn(min = 50.dp)) {
                 Icon(Icons.Default.Add, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("导入书籍", fontSize = 16.sp)
@@ -208,13 +209,13 @@ private fun ContinueCard(book: Book, open: () -> Unit) {
                 Text(book.chapterTitle, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator(progress = { book.progress }, modifier = Modifier.weight(1f).height(4.dp),
-                        trackColor = colors.primary.copy(alpha = .15f), drawStopIndicator = {})
+                        color = colors.trackFill, trackColor = colors.primary.copy(alpha = .15f), drawStopIndicator = {})
                     Text(percent(book.progress), Modifier.padding(start = 10.dp), fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.width(14.dp))
             Icon(Icons.AutoMirrored.Filled.ArrowForward, null,
-                Modifier.background(colors.primary, CircleShape).padding(6.dp).size(18.dp), tint = colors.onPrimary)
+                Modifier.background(colors.actionFill, CircleShape).padding(6.dp).size(18.dp), tint = colors.actionInk)
         }
     }
 }
@@ -225,9 +226,17 @@ private val coverPairs = listOf(
     Color(0xffb09a66) to Color(0xff635330), Color(0xff59978f) to Color(0xff194e51)
 )
 
+private val nightCovers = listOf(
+    Color(0xff354b65) to Color(0xff142333), Color(0xff475361) to Color(0xff1c2530),
+    Color(0xff36425c) to Color(0xff181f33), Color(0xff414860) to Color(0xff202437),
+    Color(0xff3f5160) to Color(0xff192730), Color(0xff364959) to Color(0xff101c28)
+)
+
 @Composable
 fun Cover(book: Book, modifier: Modifier) {
-    val (light, deep) = coverPairs[book.id.take(2).toInt(16) % coverPairs.size]
+    val colors = MaterialTheme.colorScheme
+    val pairs = if (colors.isNight) nightCovers else coverPairs
+    val (light, deep) = pairs[book.id.take(2).toInt(16) % pairs.size]
     val dir = LocalContext.current.filesDir
     val cover by produceState<android.graphics.Bitmap?>(null, book.id, book.cover) {
         if (book.cover.isNotEmpty()) {
@@ -243,20 +252,25 @@ fun Cover(book: Book, modifier: Modifier) {
         Box(Modifier.fillMaxHeight().width(9.dp).background(Brush.horizontalGradient(
             listOf(Color.Black.copy(.22f), Color.White.copy(.13f), Color.Transparent))))
         Text(book.format, Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 7.dp),
-            fontSize = 9.sp, color = Color.White.copy(.9f), fontWeight = FontWeight.Medium)
+            fontSize = 9.sp, color = if (colors.isNight) colors.onPrimaryContainer else Color.White.copy(.9f),
+            fontWeight = FontWeight.Medium)
         Text(book.title, Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 6.dp, bottom = 12.dp),
             fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color(0xfffff7e4))
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (colors.isNight) colors.onSecondaryContainer else Color(0xfffff7e4))
     }
 }
 
 @Composable
 private fun RiverScene(modifier: Modifier, light: Color, deep: Color) {
+    val night = MaterialTheme.colorScheme.isNight
+    val horizon = if (night) Color(0xff576a81) else Color(0xffedd9b3)
+    val moonlight = Color(0xffa2b4cc)
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        drawRect(Brush.verticalGradient(listOf(light, Color(0xffedd9b3), deep), endY = h * .94f))
-        drawCircle(Color(0xffffe7ac), minOf(w, h) * .105f, Offset(w * .7f, h * .27f))
+        drawRect(Brush.verticalGradient(listOf(light, horizon, deep), endY = h * .94f))
+        drawCircle(if (night) moonlight else Color(0xffffe7ac), minOf(w, h) * .105f, Offset(w * .7f, h * .27f))
         fun hill(y: Float, z: Float, color: Color, reverse: Boolean) {
             val path = Path().apply {
                 val x = if (reverse) w else 0f
@@ -276,7 +290,7 @@ private fun RiverScene(modifier: Modifier, light: Color, deep: Color) {
         repeat(14) { i ->
             val x = w * (.7f + ((i * 7 % 11) - 5) * .018f)
             val y = h * (.60f + .017f * i)
-            drawLine(Color(0xffffeabe).copy(.52f - i * .026f), Offset(x - w * .045f, y),
+            drawLine((if (night) moonlight else Color(0xffffeabe)).copy(.52f - i * .026f), Offset(x - w * .045f, y),
                 Offset(x + w * .04f, y), (h * .005f).coerceAtLeast(1f))
         }
         if (w > h) {
@@ -291,8 +305,8 @@ private fun RiverScene(modifier: Modifier, light: Color, deep: Color) {
                 moveTo(.3f*w,.49f*h); lineTo(.3f*w,.69f*h)
                 quadraticTo(.24f*w,.69f*h,.22f*w,.67f*h); close()
             }
-            drawPath(sail, Color(0xfffcf1d4))
-            drawLine(Color.White.copy(.45f), Offset(.24f*w,.79f*h), Offset(.37f*w,.79f*h), h*.005f)
+            drawPath(sail, if (night) moonlight else Color(0xfffcf1d4))
+            drawLine((if (night) moonlight else Color.White).copy(.45f), Offset(.24f*w,.79f*h), Offset(.37f*w,.79f*h), h*.005f)
         }
     }
 }

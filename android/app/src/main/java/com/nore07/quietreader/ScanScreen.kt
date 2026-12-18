@@ -186,7 +186,8 @@ private fun ScanSetup(scan: ScanModel) {
                         scan.enableCovers(it)
                     }, verticalAlignment = Alignment.CenterVertically) {
                         Text("显示封面", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                        Switch(checked = scan.showCovers, onCheckedChange = null)
+                        Switch(checked = scan.showCovers, onCheckedChange = null, colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.actionFill, checkedThumbColor = colors.actionInk))
                     }
                     ScanNote(if (scan.showCovers) "仅为可见结果读取 EPUB 封面、PDF 首页或 TXT 同目录的同名图片。确认后才加入书架。"
                         else "只查看文件名、格式、大小和目录等信息。确认入架后才打开所选文件。")
@@ -196,7 +197,7 @@ private fun ScanSetup(scan: ScanModel) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
             if (scan.message.isNotBlank()) Text(scan.message, color = colors.primary,
                 modifier = Modifier.padding(bottom = 8.dp))
-            Button(onClick = {
+            QuietButton(onClick = {
                 when {
                     quickPick -> pick(true)
                     scan.needsPermission() -> explain = true
@@ -242,11 +243,12 @@ fun ScanChip(label: String, active: Boolean, onClick: () -> Unit) {
     Box(Modifier.heightIn(min = 48.dp).selectable(active, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
         val shape = RoundedCornerShape(12.dp)
-        Text(label, Modifier.clip(shape).background(if (active) colors.primary else colors.surface)
-            .border(1.dp, if (active) colors.primary else colors.onSurfaceVariant.copy(alpha = .3f), shape)
+        Text(label, Modifier.clip(shape).background(if (active) colors.actionFill else colors.surface)
+            .border(1.dp, if (active) colors.primary.copy(alpha = if (colors.isNight) .55f else 1f)
+                else colors.onSurfaceVariant.copy(alpha = .3f), shape)
             .padding(horizontal = 13.dp, vertical = 9.dp), fontSize = 14.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (active) colors.onPrimary else colors.onSurface)
+            color = if (active) colors.actionInk else colors.onSurface)
     }
 }
 
@@ -299,7 +301,7 @@ private fun ScanSummary(scan: ScanModel) {
             }
         }
         TextButton(onClick = scan::review, modifier = Modifier.fillMaxWidth()) { Text("继续挑选") }
-        Button(onClick = { scan.leave(true) }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+        QuietButton(onClick = { scan.leave(true) }, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             .heightIn(min = 50.dp)) { Text("返回书架") }
     }
 }

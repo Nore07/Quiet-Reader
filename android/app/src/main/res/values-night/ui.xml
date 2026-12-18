@@ -1,4 +1,5 @@
 <resources>
-    <color name="starting_paper">#202020</color>
+    <color name="starting_paper">#141414</color>
+    <color name="starting_accent">#8BA8C6</color>
     <bool name="starting_light_bars">false</bool>
 </resources>

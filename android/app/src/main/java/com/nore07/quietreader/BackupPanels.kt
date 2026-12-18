@@ -60,7 +60,7 @@ fun RestorePanel(model: ReaderModel, preview: BackupPreview) {
             Checkbox(style, onCheckedChange = { style = it })
             Text("恢复排版与主题（" + preview.appearance.paper.display + "）")
         }
-        Button(onClick = { confirm = true }, enabled = preview.matches > 0 || style, modifier = Modifier.fillMaxWidth()) {
+        QuietButton(onClick = { confirm = true }, enabled = preview.matches > 0 || style, modifier = Modifier.fillMaxWidth()) {
             Text(if (preview.matches == 0) "仅恢复排版与主题" else "恢复匹配的阅读记录")
         }
     }

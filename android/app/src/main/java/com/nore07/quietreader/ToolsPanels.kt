@@ -54,7 +54,7 @@ fun BookInfoPanel(model: ReaderModel, book: Book) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { confirm = true }) { Text("移出书架", color = MaterialTheme.colorScheme.error) }
             Spacer(Modifier.weight(1f))
-            Button(onClick = { model.updateBook(title, category, false) }, enabled = title.isNotBlank()) { Text("保存") }
+            QuietButton(onClick = { model.updateBook(title, category, false) }, enabled = title.isNotBlank()) { Text("保存") }
         }
     }
     if (confirm) ConfirmAction("移出《" + book.title + "》？",
@@ -120,7 +120,7 @@ fun EditBookmarkPanel(model: ReaderModel, mark: Bookmark) {
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { model.panel = Panel.Bookmarks }) { Text("取消") }
-            Button(onClick = { model.putMark(mark.copy(note = note)) }) { Text("保存") }
+            QuietButton(onClick = { model.putMark(mark.copy(note = note)) }) { Text("保存") }
         }
     }
     if (confirm) ConfirmAction("删除这条书签？", "同时删除这条书签附带的笔记。", "删除", { confirm = false }) {

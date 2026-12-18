@@ -105,6 +105,7 @@ class PageText(context: Context) : TextView(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var bound: CharSequence? = null
     private var applied: PageMetrics? = null
+    val defaultHighlight = highlightColor
 
     init {
         setPadding(0, 0, 0, 0)

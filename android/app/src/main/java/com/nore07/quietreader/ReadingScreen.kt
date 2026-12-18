@@ -110,7 +110,8 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                         }.value
                     } else raw
                     val match = model.search.hit?.takeIf { it.position.chapter == pos.chapter }
-                    val contents = remember(displayed, match, marks, color.primary, pageStart) {
+                    val highlight = if (color.isNight) color.secondaryContainer.toArgb() else 0x97d8a12c.toInt()
+                    val contents = remember(displayed, match, marks, color.primary, highlight, pageStart) {
                         if (match == null && marks.isEmpty()) displayed else SpannableString(displayed).apply {
                             marks.forEach { mark ->
                                 val a = maxOf(0, mark.start - pageStart)
@@ -123,7 +124,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                             if (match != null) {
                                 val a = maxOf(0, match.position.offset - pageStart)
                                 val b = minOf(length, match.position.offset + match.length - pageStart)
-                                if (b > a) setSpan(BackgroundColorSpan(0x97d8a12c.toInt()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                                if (b > a) setSpan(BackgroundColorSpan(highlight), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
                             }
                         }
                     }
@@ -143,6 +144,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                             view.selectionAction = { words, action ->
                                 model.selection(words.text, Position(pos.chapter, pageStart + words.from), action)
                             }
+                            view.highlightColor = if (color.isNight) highlight else view.defaultHighlight
                             view.display(contents, metrics, ink)
                             view.turn = ::turn
                             view.tap = { x, y ->
@@ -218,7 +220,7 @@ fun ReaderBottom(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("本章", fontSize = 12.sp)
-                Slider(progress, { preview = it }, modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                Slider(progress, { preview = it }, colors = quietSliderColors(), modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
                     .semantics { contentDescription = "本章进度" }, onValueChangeFinished = {
                     preview?.let { model.jump(loaded.doc.withinChapter(chapter, it)) }
                     preview = null

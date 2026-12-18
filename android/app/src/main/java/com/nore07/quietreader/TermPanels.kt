@@ -85,7 +85,7 @@ fun TermCardPanel(model: ReaderModel, term: Term) {
             TextButton(onClick = { model.editTerm(term) }) { Text("编辑") }
             TextButton(onClick = { model.panel = Panel.Terms }) { Text("全部词条") }
             Spacer(Modifier.weight(1f))
-            Button(onClick = { model.findTerm(term) }) {
+            QuietButton(onClick = { model.findTerm(term) }) {
                 Icon(Icons.Default.Search, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("查全书")
@@ -123,7 +123,7 @@ fun EditTermPanel(model: ReaderModel, bookId: String) {
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = model::dismiss) { Text("取消") }
-            Button(onClick = { model.replaceTerm(candidate, previous) }, enabled = name.isNotBlank() && problem == null) {
+            QuietButton(onClick = { model.replaceTerm(candidate, previous) }, enabled = name.isNotBlank() && problem == null) {
                 Text("保存")
             }
         }
@@ -188,7 +188,7 @@ fun InheritPanel(model: ReaderModel) {
         Text("将新增 " + plan.accepted.size + " 条，跳过 " + plan.skipped.size + " 条。说明和别名一起复制。",
             Modifier.padding(horizontal = 22.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 14.sp)
-        Button(onClick = { model.copyTerms(chosen) }, enabled = chosen.isNotEmpty(),
+        QuietButton(onClick = { model.copyTerms(chosen) }, enabled = chosen.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 16.dp)) { Text("确认继承") }
     }
 }

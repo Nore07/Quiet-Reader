@@ -153,7 +153,7 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
                         translationY = preview.pan.y
                     }.testTag("pdfRendered"), contentScale = ContentScale.FillBounds)
                 else if (frame.failed) {
-                    Button(onClick = { retry++ }) { Text("此页无法显示，点此重试") }
+                    QuietButton(onClick = { retry++ }) { Text("此页无法显示，点此重试") }
                 } else CircularProgressIndicator()
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.menu = !model.menu }
@@ -175,7 +175,8 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
                         IconButton({ turn(-1) }, enabled = index > 0) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一页")
                         }
-                        Slider((preview ?: index.toFloat()), { preview = it }, valueRange = 0f..(count - 1f).coerceAtLeast(1f),
+                        Slider((preview ?: index.toFloat()), { preview = it }, colors = quietSliderColors(),
+                            valueRange = 0f..(count - 1f).coerceAtLeast(1f),
                             enabled = count > 1, modifier = Modifier.weight(1f).semantics { contentDescription = "PDF 页码" },
                             onValueChangeFinished = {
                                 preview?.let { model.navigate(Position(it.roundToInt())) }
@@ -210,7 +211,7 @@ fun PageNumberPanel(model: ReaderModel, count: Int) {
             modifier = Modifier.fillMaxWidth().testTag("pageNumber"), singleLine = true,
             label = { Text("页码（1 到 $count）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             isError = number.isNotEmpty() && target !in 1..count)
-        Button({ model.navigate(Position(target - 1)) }, enabled = target in 1..count, modifier = Modifier.fillMaxWidth()) {
+        QuietButton({ model.navigate(Position(target - 1)) }, enabled = target in 1..count, modifier = Modifier.fillMaxWidth()) {
             Text("前往")
         }
     }
