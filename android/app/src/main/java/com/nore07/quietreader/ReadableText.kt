@@ -25,14 +25,13 @@ internal class TextSelection {
     }
 }
 
+internal data class PrintedText(val contents: CharSequence, val marks: List<TermMark>, val highlight: Int)
+
 @Composable
-internal fun ReadableText(
-    model: ReaderModel, loaded: Loaded, metrics: PageMetrics, raw: CharSequence,
-    start: Position, index: TermIndex, selection: TextSelection, modifier: Modifier,
-    placed: (PageText?) -> Unit = {}, turn: (Int) -> Unit
-) {
+internal fun printedText(
+    model: ReaderModel, chapter: Chapter, raw: CharSequence, start: Position, index: TermIndex
+): PrintedText {
     val color = MaterialTheme.colorScheme
-    val chapter = loaded.doc.chapters[start.chapter]
     val marks = remember(index, start, raw.length) {
         index.matches(chapter.text, start.offset, start.offset + raw.length)
     }
@@ -60,6 +59,18 @@ internal fun ReadableText(
             }
         }
     }
+    return PrintedText(contents, marks, highlight)
+}
+
+@Composable
+internal fun ReadableText(
+    model: ReaderModel, loaded: Loaded, metrics: PageMetrics, raw: CharSequence,
+    start: Position, index: TermIndex, selection: TextSelection, modifier: Modifier,
+    motion: PageTurn? = null, placed: (PageText?) -> Unit = {}, turn: (Int) -> Unit
+) {
+    val color = MaterialTheme.colorScheme
+    val chapter = loaded.doc.chapters[start.chapter]
+    val (contents, marks, highlight) = printedText(model, chapter, raw, start, index)
     val ref = remember { arrayOfNulls<PageText>(1) }
     val ink = color.onBackground.toArgb()
     AndroidView(
@@ -83,7 +94,7 @@ internal fun ReadableText(
             }
             view.highlightColor = if (color.isNight) highlight else view.defaultHighlight
             view.display(contents, metrics, ink)
-            view.turn = turn
+            view.motion = motion
             view.tap = { x, y ->
                 val hit = view.hitOffset(x, y)?.plus(start.offset)
                 val link = hit?.let { offset -> chapter.links.firstOrNull { offset in it.start until it.end } }

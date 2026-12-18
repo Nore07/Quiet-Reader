@@ -72,24 +72,29 @@ internal fun styleRange(chapter: Chapter, start: Int, end: Int, metrics: PageMet
     return styled
 }
 
-// Layout's API 23 constant is the same as the API 29 LineBreaker constant in the newer SDK annotations.
-@android.annotation.SuppressLint("WrongConstant")
 fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, source: File? = null): PageLayout {
     val styled = styleRange(chapter, start, end, metrics, source)
+    val layout = textLayout(styled, metrics, android.graphics.Color.BLACK)
+    val n = layout.lineCount
+    val edges = pageBreaks(IntArray(n + 1, layout::getLineStart), IntArray(n + 1, layout::getLineTop), metrics.area.height)
+    return PageLayout(start, styled, edges)
+}
+
+// Layout's API 23 constant is the same as the API 29 LineBreaker constant in the newer SDK annotations.
+@android.annotation.SuppressLint("WrongConstant")
+internal fun textLayout(styled: CharSequence, metrics: PageMetrics, ink: Int): StaticLayout {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = metrics.sizePx
         typeface = metrics.typeface
         letterSpacing = metrics.spacing
+        color = ink
     }
-    val layout = StaticLayout.Builder.obtain(styled, 0, styled.length, paint, metrics.area.width)
+    return StaticLayout.Builder.obtain(styled, 0, styled.length, paint, metrics.area.width)
         .setIncludePad(false)
         .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
         .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         .setLineSpacing(0f, metrics.lines)
         .build()
-    val n = layout.lineCount
-    val edges = pageBreaks(IntArray(n + 1, layout::getLineStart), IntArray(n + 1, layout::getLineTop), metrics.area.height)
-    return PageLayout(start, styled, edges)
 }
 
 enum class TextAction(val label: String) { Create("建词条"), Alias("加别名"), Search("搜索"), Bookmark("书签") }
@@ -97,7 +102,7 @@ data class SelectedWords(val text: String, val from: Int)
 
 @android.annotation.SuppressLint("WrongConstant")
 class PageText(context: Context) : TextView(context) {
-    var turn: (Int) -> Unit = {}
+    internal var motion: PageTurn? = null
     var tap: (Float, Float) -> Unit = { _,_ -> }
     var selectionChanged: (SelectedWords?) -> Unit = {}
     var selectionAction: (SelectedWords, TextAction) -> Unit = { _, _ -> }
@@ -200,17 +205,23 @@ class PageText(context: Context) : TextView(context) {
             MotionEvent.ACTION_DOWN -> {
                 beginX = event.x
                 beginY = event.y
-                blocked = hasSelection()
+                blocked = hasSelection() || motion?.settling == true
                 nativeCancelled = false
                 nativeTouch(event)
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
                 blocked = true
+                motion?.finish(0L, cancel = true)
                 nativeTouch(event, cancel = true)
             }
             MotionEvent.ACTION_MOVE -> {
-                val drag = abs(event.x - beginX) > slop || abs(event.y - beginY) > slop
+                val dx = event.x - beginX
+                val dy = event.y - beginY
+                val drag = abs(dx) > slop || abs(dy) > slop
                 nativeTouch(event, cancel = drag && !blocked && !hasSelection())
+                if (!blocked && !hasSelection() && (motion?.drag != null || (drag && abs(dx) > abs(dy) * 1.3f))) {
+                    motion?.move(dx, dy, beginY, width, height)
+                }
             }
             MotionEvent.ACTION_UP -> {
                 val dx = event.x - beginX
@@ -221,8 +232,9 @@ class PageText(context: Context) : TextView(context) {
                 if (selecting && blocked && abs(dx) < slop && abs(dy) < slop && !longPress) {
                     clearSelectionState()
                 } else if (!selecting && !hasSelection()) {
-                    if (abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.3f) {
-                        turn(if (dx < 0) 1 else -1)
+                    if (motion?.drag != null || (abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.3f)) {
+                        motion?.move(dx, dy, beginY, width, height)
+                        motion?.finish(event.eventTime - event.downTime)
                     } else if (abs(dx) < slop && abs(dy) < slop &&
                         event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
                         touch = event.x to event.y

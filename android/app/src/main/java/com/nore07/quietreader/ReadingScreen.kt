@@ -24,8 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
@@ -43,19 +41,9 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val metrics = PageMetrics(area, style, with(density) { style.size.sp.toPx() },
         with(density) { style.paragraph.dp.roundToPx() })
     val scrolling = model.readingMode == ReadingMode.Scroll
-    val chunks = remember(chapter, scrolling) {
-        if (scrolling) intArrayOf(0, chapter.text.length) else chunkBounds(chapter.text)
-    }
-    val block = segmentAt(chunks, pos.offset)
-    val start = chunks[block]
-    val end = chunks[block + 1]
-    val layout = if (scrolling) null else key(chapter, start, metrics) {
-        produceState<PageLayout?>(null, chapter, start, metrics) {
-            if (metrics.area.width > 0 && metrics.area.height > 0) {
-                value = withContext(Dispatchers.Default) { paginate(chapter, start, end, metrics, loaded.source) }
-            }
-        }.value
-    }
+    val pages = remember(loaded, metrics) { Pagination(loaded, metrics) }
+    val layout = if (scrolling) null else pages.at(pos)
+    val start = layout?.start ?: 0
     val page = layout?.indexAt(pos.offset) ?: 0
     val pageStart = (layout?.edges?.get(page) ?: 0) + start
     val pageEnd = (layout?.edges?.get(page + 1) ?: 0) + start
@@ -66,22 +54,22 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val last = if (scrolling) model.atEnd else endsChapter && pos.chapter == doc.chapters.lastIndex
     LaunchedEffect(layout, last) { if (layout != null) model.reachedEnd(last) }
 
-    fun turn(direction: Int) {
-        if (layout == null) return
-        if (direction > 0) {
-            when {
-                !endsChapter -> model.jump(Position(pos.chapter, pageEnd))
-                !last -> model.jump(Position(pos.chapter + 1))
-                else -> model.notify("已到全书末尾")
-            }
-        } else {
-            when {
-                page > 0 -> model.jump(Position(pos.chapter, start + layout.edges[page - 1]))
-                start > 0 -> model.jump(Position(pos.chapter, start - 1))
-                pos.chapter > 0 -> model.jump(Position(pos.chapter - 1, Int.MAX_VALUE))
-                else -> model.notify("已到全书开头")
-            }
-        }
+    val before = when {
+        layout == null -> null
+        page > 0 -> Position(pos.chapter, start + layout.edges[page - 1])
+        start > 0 -> Position(pos.chapter, start - 1)
+        pos.chapter > 0 -> doc.clamp(Position(pos.chapter - 1, Int.MAX_VALUE))
+        else -> null
+    }
+    val after = when {
+        layout == null || last -> null
+        endsChapter -> Position(pos.chapter + 1)
+        else -> Position(pos.chapter, pageEnd)
+    }
+    val turn: (Int) -> Unit = { direction ->
+        val destination = if (direction > 0) after else before
+        if (destination != null) model.jump(destination)
+        else model.notify(if (direction > 0) "已到全书末尾" else "已到全书开头")
     }
 
     Box(Modifier.fillMaxSize().background(color.background)) {
@@ -97,9 +85,8 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                 if (scrolling && area.width > 0 && area.height > 0) {
                     key(metrics) { VerticalText(model, loaded, metrics, index, selection) }
                 } else if (layout != null) {
-                    val raw = remember(layout, page) { layout.contents(page) }
-                    ReadableText(model, loaded, metrics, raw, Position(pos.chapter, pageStart), index, selection,
-                        Modifier.fillMaxSize(), turn = ::turn)
+                    TurningText(model, loaded, pages, page, layout, Position(pos.chapter, pageStart),
+                        before, after, index, selection, turn)
                 }
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { model.menu = !model.menu },
