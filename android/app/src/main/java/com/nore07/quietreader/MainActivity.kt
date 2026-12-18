@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
@@ -52,7 +53,8 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuietReader(model: ReaderModel, scan: ScanModel) {
-    val books by model.shelf.collectAsStateWithLifecycle(initialValue = emptyList())
+    // Room may signal an invalidation while the reader swaps leaves. Publish it on the UI thread.
+    val books by model.shelf.collectAsStateWithLifecycle(initialValue = emptyList(), context = Dispatchers.Main.immediate)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) model.importUri(it)
     }
@@ -85,8 +87,11 @@ private fun QuietReader(model: ReaderModel, scan: ScanModel) {
             else -> model.closeBook()
         }
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-        .windowInsetsPadding(WindowInsets.safeDrawing)) {
+    // Paper may extend behind the system bars. Interactive content stays inside the safe area.
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (loaded != null) key(loaded.book.id, loaded.book.encoding) { ReadingScreen(model, loaded) }
+    }
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (loaded == null && scan.stage != null) {
             ScanScreen(scan)
         } else if (loaded == null) {
@@ -100,7 +105,6 @@ private fun QuietReader(model: ReaderModel, scan: ScanModel) {
             }
             LaunchedEffect(Unit) { lastRead = null }
         } else key(loaded.book.id, loaded.book.encoding) {
-            ReadingScreen(model, loaded)
             lifting?.takeIf { it.book.id == loaded.book.id }?.let { volume ->
                 OpenVolume(volume) { lifting = null }
             }

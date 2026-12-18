@@ -2,7 +2,6 @@ package com.nore07.quietreader
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.core.graphics.withSave
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -65,19 +64,43 @@ internal fun pdfFrame(loaded: Loaded, index: Int, viewport: IntSize, retry: Int,
     }
 
 @Composable
-private fun pdfDrawing(frame: PdfFrame, viewport: IntSize): PageDrawing? {
-    val bitmap = frame.bitmap ?: return null
-    return remember(frame, viewport) {
-        val outer = android.graphics.RectF(0f, 0f, viewport.width.toFloat(), viewport.height.toFloat())
-        val w = minOf(outer.width(), outer.height() * frame.ratio)
-        val h = w / frame.ratio
-        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-        PageDrawing { canvas ->
-            canvas.withSave {
-                clipRect(outer.centerX() - w / 2, outer.centerY() - h / 2,
-                    outer.centerX() + w / 2, outer.centerY() + h / 2)
-                drawBitmap(bitmap, null, outer, paint)
-            }
+private fun PdfImage(
+    frame: PdfFrame, view: PdfView, modifier: Modifier = Modifier, detailed: Bitmap? = null
+) {
+    val page = detailed ?: frame.bitmap
+    if (page != null) Image(page.asImageBitmap(), null, modifier = modifier.fillMaxSize()
+        .drawWithContent {
+            // Keep the original paper color inside the page and use the reader theme outside it.
+            val w = minOf(size.width, size.height * frame.ratio) * view.zoom
+            val h = w / frame.ratio
+            val left = (size.width - w) / 2 + view.pan.x
+            val top = (size.height - h) / 2 + view.pan.y
+            clipRect(left, top, left + w, top + h) { this@drawWithContent.drawContent() }
+        }.graphicsLayer {
+            val preview = if (detailed == null) view else PdfView()
+            scaleX = preview.zoom
+            scaleY = preview.zoom
+            translationX = preview.pan.x
+            translationY = preview.pan.y
+        }, contentScale = ContentScale.FillBounds)
+}
+
+@Composable
+private fun PdfSheet(
+    index: Int, count: Int, view: PdfView = PdfView(), toggle: (() -> Unit)? = null,
+    reset: () -> Unit = {}, content: @Composable () -> Unit
+) {
+    val menu = if (toggle == null) Modifier else Modifier.clickable(onClick = toggle)
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(menu)
+            .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("第 " + (index + 1) + " / " + count + " 页", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.weight(1f))
+            if (view.zoom > 1f) TextButton(onClick = reset) {
+                Text((view.zoom * 100).roundToInt().toString() + "% · 复位")
+            } else Text(percent((index + 1f) / count), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Default.MoreVert, "阅读菜单", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -85,12 +108,9 @@ private fun pdfDrawing(frame: PdfFrame, viewport: IntSize): PageDrawing? {
 @Composable
 private fun PdfLeaf(
     model: ReaderModel, loaded: Loaded, index: Int, viewport: IntSize,
-    zoom: MutableState<PdfView>, turn: (Int) -> Unit
+    zoom: MutableState<PdfView>, frame: PdfFrame, motion: PageTurn, retry: () -> Unit, turn: (Int) -> Unit
 ) {
     var view by zoom
-    val motion = rememberPageTurn(index to viewport, turn)
-    var retry by remember(index) { mutableIntStateOf(0) }
-    val frame = pdfFrame(loaded, index, viewport, retry)
     val detailed = if (view.zoom > 1f && frame.bitmap != null) key(index, viewport, view) {
         val current = view
         produceState<Bitmap?>(null) {
@@ -152,31 +172,11 @@ private fun PdfLeaf(
             }
         }
     }, contentAlignment = Alignment.Center) {
-        val page = detailed ?: frame.bitmap
-        if (page != null) Image(page.asImageBitmap(), null, modifier = Modifier.fillMaxSize()
-            .drawWithContent {
-                // Keep the original paper color inside the page and use the reader theme outside it.
-                val w = minOf(size.width, size.height * frame.ratio) * view.zoom
-                val h = w / frame.ratio
-                val left = (size.width - w) / 2 + view.pan.x
-                val top = (size.height - h) / 2 + view.pan.y
-                clipRect(left, top, left + w, top + h) { this@drawWithContent.drawContent() }
-            }.graphicsLayer {
-                val preview = if (detailed == null) view else PdfView()
-                scaleX = preview.zoom
-                scaleY = preview.zoom
-                translationX = preview.pan.x
-                translationY = preview.pan.y
-            }.testTag("pdfRendered"), contentScale = ContentScale.FillBounds)
-        else if (frame.failed) {
-            QuietButton(onClick = { retry++ }) { Text("此页无法显示，点此重试") }
+        if (detailed != null || frame.bitmap != null) {
+            PdfImage(frame, view, Modifier.testTag("pdfRendered"), detailed)
+        } else if (frame.failed) {
+            QuietButton(onClick = retry) { Text("此页无法显示，点此重试") }
         } else CircularProgressIndicator()
-        val target = index + motion.direction
-        if (motion.direction != 0 && view.zoom == 1f && target in loaded.doc.chapters.indices) {
-            val current = pdfDrawing(frame, viewport)
-            val next = pdfDrawing(pdfFrame(loaded, target, viewport, 0), viewport)
-            if (current != null) TurningPaper(motion, viewport, current, next)
-        }
     }
 }
 
@@ -198,36 +198,39 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
         else model.notify(if (direction < 0) "已到第一页" else "已到最后一页")
     }
 
+    val motion = if (scrolling) null else rememberPageTurn(index to viewport, turn)
+    var retry by remember(index) { mutableIntStateOf(0) }
+    val frame = if (scrolling) null else pdfFrame(loaded, index, viewport, retry)
+    val target = index + (motion?.direction ?: 0)
+    val adjacent = if (frame?.bitmap != null && view.zoom == 1f && target != index && target in 0 until count) {
+        pdfFrame(loaded, target, viewport, 0).takeIf { it.bitmap != null }
+    } else null
+
     BackHandler(view.zoom > 1f && !model.menu && model.panel == null) { reset() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(MaterialTheme.colorScheme.background)
-                .onSizeChanged { viewport = it }.testTag("pdfPage")
-                .semantics {
-                    contentDescription = "PDF 第 " + (index + 1) + " 页，共 " + count + " 页"
-                    customActions = listOf(
-                        CustomAccessibilityAction("上一页") { turn(-1); true },
-                        CustomAccessibilityAction("下一页") { turn(1); true },
-                        CustomAccessibilityAction("阅读菜单") { model.menu = true; true }
-                    )
-                }) {
-                if (scrolling && viewport.width > 0 && viewport.height > 0) {
-                    VerticalPdf(model, loaded, viewport, zoom, turn)
-                } else if (!scrolling) {
-                    PdfLeaf(model, loaded, index, viewport, zoom, turn)
+        TurningPaper(motion, adjacent, preview = { leaf ->
+            PdfSheet(target, count) { PdfImage(leaf, PdfView()) }
+        }) {
+            PdfSheet(index, count, view, toggle = { model.menu = !model.menu }, reset = ::reset) {
+                Box(Modifier.fillMaxSize().clipToBounds().background(MaterialTheme.colorScheme.background)
+                    .onSizeChanged { viewport = it }.testTag("pdfPage")
+                    .semantics {
+                        contentDescription = "PDF 第 " + (index + 1) + " 页，共 " + count + " 页"
+                        customActions = listOf(
+                            CustomAccessibilityAction("上一页") { turn(-1); true },
+                            CustomAccessibilityAction("下一页") { turn(1); true },
+                            CustomAccessibilityAction("阅读菜单") { model.menu = true; true }
+                        )
+                    }) {
+                    if (scrolling && viewport.width > 0 && viewport.height > 0) {
+                        VerticalPdf(model, loaded, viewport, zoom, turn)
+                    } else if (frame != null && motion != null) {
+                        PdfLeaf(model, loaded, index, viewport, zoom, frame, motion, { retry++ }, turn)
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { model.menu = !model.menu }
-                .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("第 " + (index + 1) + " / " + count + " 页", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.weight(1f))
-                if (view.zoom > 1f) TextButton(onClick = { reset() }) {
-                    Text((view.zoom * 100).roundToInt().toString() + "% · 复位")
-                } else Text(percent((index + 1f) / count), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(Icons.Default.MoreVert, "阅读菜单", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
-        if (model.menu) {
+        if (model.menu) Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
             Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), shadowElevation = 8.dp) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {

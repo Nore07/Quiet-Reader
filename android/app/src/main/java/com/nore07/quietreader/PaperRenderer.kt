@@ -8,55 +8,70 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withSave
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-internal fun interface PageDrawing {
-    /** Co-ordinates are relative to the paper, including its margins. */
-    fun draw(canvas: Canvas)
-}
-
+/**
+ * Both leaves use the real page layout, including the margins, running title and folio.
+ * The live page keeps receiving the drag even when the preceding leaf is drawn above it.
+ */
 @Composable
-internal fun BoxScope.TurningPaper(
-    motion: PageTurn, area: IntSize, current: PageDrawing, adjacent: PageDrawing?
+internal fun <T : Any> BoxScope.TurningPaper(
+    motion: PageTurn?, adjacent: T?, preview: @Composable (T) -> Unit, current: @Composable () -> Unit
 ) {
-    val direction = motion.direction
-    if (direction == 0 || adjacent == null || area.width <= 0 || area.height <= 0) return
-    val paper = MaterialTheme.colorScheme.background.toArgb()
-    val night = MaterialTheme.colorScheme.isNight
-    // Only the lifting leaf needs a texture. The other page is drawn at native resolution.
-    val top = if (direction > 0) current else adjacent
-    val sheet = remember(area, top, paper) { PaperRenderer(area, paper, night, top) }
-    androidx.compose.foundation.Canvas(Modifier.matchParentSize().testTag("curlPaper")) {
-        val drag = motion.drag ?: return@Canvas
-        val canvas = drawContext.canvas.nativeCanvas
-        val left = (size.width - area.width) * .5f
-        canvas.withSave {
-            translate(left, 0f)
-            clipRect(0, 0, area.width, area.height)
-            if (direction > 0) {
-                drawColor(paper)
-                adjacent.draw(this)
-            }
-            val progress = if (direction > 0) drag.fraction else 1f - drag.fraction
-            sheet.paint(this, progress, drag.grip, drag.rise)
+    val direction = if (adjacent == null) 0 else motion?.direction ?: 0
+    val curl = if (motion != null && direction != 0) {
+        val colors = MaterialTheme.colorScheme
+        Modifier.testTag("curlPaper").curl(motion, direction, colors.background.toArgb(), colors.isNight)
+    } else Modifier
+    Box(Modifier.matchParentSize().then(if (direction > 0) curl else Modifier)) { current() }
+    if (adjacent != null && direction != 0) {
+        Box(Modifier.matchParentSize().zIndex(-direction.toFloat())
+            .then(if (direction < 0) curl else Modifier).clearAndSetSemantics {}) {
+            preview(adjacent)
         }
     }
 }
 
+// Record the lifting sheet once. Only the bend and its shadow change while the finger moves.
+private fun Modifier.curl(motion: PageTurn, direction: Int, paper: Int, night: Boolean) = drawWithCache {
+    var sheet: PaperRenderer? = null
+    onDrawWithContent {
+        val drag = motion.drag
+        if (drag == null || drag.direction != direction || size.isEmpty()) {
+            if (direction > 0) drawContent()
+            return@onDrawWithContent
+        }
+        val area = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        val renderer = sheet ?: PaperRenderer(area, paper, night) { canvas ->
+            draw(this, layoutDirection, ComposeCanvas(canvas), size) {
+                this@onDrawWithContent.drawContent()
+            }
+        }.also { sheet = it }
+        val progress = if (direction > 0) drag.fraction else 1f - drag.fraction
+        renderer.paint(drawContext.canvas.nativeCanvas, progress, drag.grip, drag.rise)
+    }
+}
+
 /** Draw the flat faces and the two halves of a cylindrical bend in fold-local space. */
-private class PaperRenderer(area: IntSize, paper: Int, private val night: Boolean, drawing: PageDrawing) {
+private class PaperRenderer(area: IntSize, paper: Int, private val night: Boolean, drawing: (Canvas) -> Unit) {
     private val sheetWidth = area.width.toFloat()
     private val sheetHeight = area.height.toFloat()
     private val extent = sheetWidth + sheetHeight
@@ -76,7 +91,7 @@ private class PaperRenderer(area: IntSize, paper: Int, private val night: Boolea
         bitmap.eraseColor(paper)
         Canvas(bitmap).apply {
             scale(bitmap.width / sheetWidth, bitmap.height / sheetHeight)
-            drawing.draw(this)
+            drawing(this)
         }
 
         // A trace of the actual printing is visible through the reverse of the paper.

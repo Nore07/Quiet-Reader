@@ -2,6 +2,7 @@ package com.nore07.quietreader
 
 import androidx.activity.compose.BackHandler
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -67,46 +70,88 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
         endsChapter -> Position(pos.chapter + 1)
         else -> Position(pos.chapter, pageEnd)
     }
-    val turn: (Int) -> Unit = { direction ->
-        val destination = if (direction > 0) after else before
-        if (destination != null) model.jump(destination)
-        else model.notify(if (direction > 0) "已到全书末尾" else "已到全书开头")
+    val startPosition = Position(pos.chapter, pageStart)
+    val previous = pages.preview(model, loaded, before, index)
+    val next = pages.preview(model, loaded, after, index)
+    // At a block boundary 'before' only locates the last character. Once measured, use
+    // the real page start for both the printed progress and the saved reading position.
+    val previousStart by rememberUpdatedState(if (page > 0) before else previous?.start)
+    var waitingForPrevious by remember(pages, startPosition, scrolling) { mutableStateOf(false) }
+    if (waitingForPrevious && previous != null) LaunchedEffect(previous.start) {
+        waitingForPrevious = false
+        model.jump(previous.start)
     }
-
+    val turn: (Int) -> Unit = { direction ->
+        val destination = if (direction > 0) after else previousStart
+        when {
+            destination != null -> model.jump(destination)
+            direction < 0 && before != null -> waitingForPrevious = true
+            else -> model.notify(if (direction > 0) "已到全书末尾" else "已到全书开头")
+        }
+    }
+    val motion = if (layout != null) rememberPageTurn(startPosition to metrics, turn) else null
+    val adjacent = if (motion?.direction == 1) next else previous
     Box(Modifier.fillMaxSize().background(color.background)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = style.margin.dp)
-            .padding(bottom = if (model.search.hit != null) 50.dp else 0.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { model.menu = !model.menu },
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(chapter.title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = color.onSurfaceVariant)
-                Icon(Icons.Default.MoreVert, "阅读菜单", Modifier.size(20.dp), tint = color.onSurfaceVariant)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }.testTag("readerPage")) {
-                if (scrolling && area.width > 0 && area.height > 0) {
-                    key(metrics) { VerticalText(model, loaded, metrics, index, selection) }
-                } else if (layout != null) {
-                    TurningText(model, loaded, pages, page, layout, Position(pos.chapter, pageStart),
-                        before, after, index, selection, turn)
+        TurningPaper(motion, adjacent, preview = { leaf ->
+            TextSheet(model, doc, leaf.start, leaf.start.offset, leaf.endsChapter, interactive = false) {
+                Canvas(Modifier.fillMaxSize()) {
+                    clipRect { leaf.lines.draw(drawContext.canvas.nativeCanvas) }
                 }
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { model.menu = !model.menu },
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                val chapterPercent = when {
-                    endsChapter || last -> 1f
-                    scrolling -> doc.progressInChapter(pos)
-                    else -> pageStart.toFloat() / chapter.text.length.coerceAtLeast(1)
+        }) {
+            TextSheet(model, doc, pos, pageStart, endsChapter, interactive = true) {
+                Box(Modifier.fillMaxSize().onSizeChanged { area = it }.testTag("readerPage")) {
+                    if (scrolling && area.width > 0 && area.height > 0) {
+                        key(metrics) { VerticalText(model, loaded, metrics, index, selection) }
+                    } else if (layout != null) {
+                        val raw = remember(layout, page) { layout.contents(page) }
+                        ReadableText(model, loaded, metrics, raw, startPosition, index, selection,
+                            Modifier.fillMaxSize(), motion, turn = turn)
+                    }
                 }
-                Text("本章 " + percent(chapterPercent), fontSize = 12.sp, color = color.onSurfaceVariant)
-                Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color.onSurfaceVariant)
             }
         }
-        if (selection.owner != null) {
-            SelectionActions(Modifier.align(Alignment.BottomCenter)) { selection.owner?.useSelection(it) }
-        } else if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
-        if (model.menu) {
-            ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
-            ReaderBottom(model, loaded, Modifier.align(Alignment.BottomCenter))
+        Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            if (selection.owner != null) {
+                SelectionActions(Modifier.align(Alignment.BottomCenter)) { selection.owner?.useSelection(it) }
+            } else if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
+            if (model.menu) {
+                ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
+                ReaderBottom(model, loaded, Modifier.align(Alignment.BottomCenter))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextSheet(
+    model: ReaderModel, doc: Document, pos: Position, pageStart: Int, endsChapter: Boolean,
+    interactive: Boolean, content: @Composable () -> Unit
+) {
+    val chapter = doc.chapters[pos.chapter]
+    val scrolling = model.readingMode == ReadingMode.Scroll
+    val last = if (scrolling) model.atEnd else endsChapter && pos.chapter == doc.chapters.lastIndex
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val menu = if (interactive) Modifier.clickable { model.menu = !model.menu } else Modifier
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(horizontal = model.appearance.margin.dp)
+        .padding(bottom = if (model.search.hit != null) 50.dp else 0.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).then(menu),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(chapter.title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = color)
+            Icon(Icons.Default.MoreVert, "阅读菜单", Modifier.size(20.dp), tint = color)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).then(menu),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            val chapterPercent = when {
+                endsChapter || last -> 1f
+                scrolling -> doc.progressInChapter(pos)
+                else -> pageStart.toFloat() / chapter.text.length.coerceAtLeast(1)
+            }
+            Text("本章 " + percent(chapterPercent), fontSize = 12.sp, color = color)
+            Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color)
         }
     }
 }

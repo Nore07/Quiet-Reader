@@ -15,7 +15,8 @@ class PageTurnFlowTest : ReaderDriver() {
             moveTo(Offset(width * (if (direction > 0) .53f else .60f), height * .70f), 190)
         }
         ui.waitUntil(5000) { ui.onAllNodesWithTag("curlPaper").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("curlPaper").assertIsDisplayed()
+        val sheet = ui.onNodeWithTag("curlPaper").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("卷页应覆盖章名栏、正文、进度栏和上下留白", ui.onRoot().getUnclippedBoundsInRoot(), sheet)
     }
 
     @Test fun heldDragShowsBothPagesAndCanReturnToItsOriginOrCompleteExactlyOnce() {
@@ -54,12 +55,15 @@ class PageTurnFlowTest : ReaderDriver() {
         start(1)
         ui.capture("curl-night")
         ui.onNodeWithTag("readerPage").performTouchInput { cancel() }
+        ui.waitUntil(5000) { ui.onAllNodesWithTag("curlPaper").fetchSemanticsNodes().isEmpty() }
         ui.waitForIdle()
         ui.runOnIdle { assertEquals(Position(), model.position) }
         ui.onNodeWithTag("readerPage").performTouchInput { swipeLeft() }
         waitFor { model.position.chapter == 1 && page()?.text?.contains("回家") == true }
         ui.onNodeWithTag("readerPage").performTouchInput { swipeRight() }
         waitFor { model.position.chapter == 0 && page()?.text?.contains("湖畔") == true }
+        ui.runOnIdle { assertEquals("回翻到第一章后应定位到真正的页首", Position(), model.position) }
+        ui.onNodeWithText("全书 0%").assertIsDisplayed()
         ui.runOnIdle { model.changeStyle(Appearance()) }
     }
 }

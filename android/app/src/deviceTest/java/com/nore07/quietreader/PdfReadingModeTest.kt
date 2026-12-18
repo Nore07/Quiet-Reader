@@ -18,6 +18,8 @@ class PdfReadingModeTest : ReaderDriver() {
             moveTo(Offset(width * .51f, height * .72f), 175)
         }
         ui.waitUntil(8000) { ui.onAllNodesWithTag("curlPaper").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("PDF 页码栏应随纸张一起翻动", ui.onRoot().getUnclippedBoundsInRoot(),
+            ui.onNodeWithTag("curlPaper").getUnclippedBoundsInRoot())
         ui.capture("curl-pdf")
         page.performTouchInput { up() }
         waitFor { model.position.chapter == 1 }
