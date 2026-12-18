@@ -14,8 +14,19 @@ import org.junit.runner.RunWith
 /** Inject a real timed press inside the QA page. The OS controls native text selection. */
 @RunWith(AndroidJUnit4::class)
 class LongPressTest : ReaderDriver() {
-    @Test fun holdAndSelectDoesNotTurnOrOpenMenu() {
-        openFixture("试验.txt", "第一章 送信\n陆行舟在渡口等信，阿舟收到了。".toByteArray())
+    @Test fun holdAndSelectDoesNotTurnOrOpenMenu() = checkPress(ReadingMode.Curl)
+
+    @Test fun holdInLongScrollingTextStillSelectsNativeWords() = checkPress(ReadingMode.Scroll)
+
+    private fun checkPress(mode: ReadingMode) {
+        val more = if (mode == ReadingMode.Scroll) "一只小船从天边飘来。".repeat(180) else ""
+        openFixture("试验.txt", ("第一章 送信\n陆行舟在渡口等信，阿舟收到了。" + more).toByteArray())
+        ui.runOnIdle { model.chooseReadingMode(mode) }
+        try { verifyPress(mode) }
+        finally { ui.runOnIdle { model.chooseReadingMode(ReadingMode.Curl) } }
+    }
+
+    private fun verifyPress(mode: ReadingMode) {
         waitFor { page()?.text?.contains("陆行舟") == true }
         val point = wordOffset("陆行舟")
         val origin = ui.runOnIdle {
@@ -35,7 +46,7 @@ class LongPressTest : ReaderDriver() {
         inject(MotionEvent.ACTION_UP)
         waitFor { page()?.hasSelection() == true }
         ui.runOnIdle { assertFalse(model.menu); assertEquals(Position(), model.position) }
-        ui.capture("selection")
+        ui.capture(if (mode == ReadingMode.Scroll) "scroll-selection" else "selection")
         ui.onNodeWithTag("selectCreate").performClick()
         waitFor { model.panel == Panel.EditTerm }
         click("取消")

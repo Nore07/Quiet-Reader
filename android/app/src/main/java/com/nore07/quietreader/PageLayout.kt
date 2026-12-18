@@ -51,9 +51,7 @@ class PageLayout(val start: Int, val text: CharSequence, val edges: IntArray) {
     }
 }
 
-// Layout's API 23 constant is the same as the API 29 LineBreaker constant in the newer SDK annotations.
-@android.annotation.SuppressLint("WrongConstant")
-fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, source: File? = null): PageLayout {
+internal fun styleRange(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, source: File?): SpannableString {
     val styled = SpannableString(chapter.text.substring(start, end))
     fun mark(span: Any, a: Int, b: Int) {
         val lo = maxOf(a, start) - start
@@ -71,6 +69,13 @@ fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, sourc
     chapter.links.forEach { mark(UnderlineSpan(), it.start, it.end) }
     if (source != null && chapter.images.isNotEmpty()) styled.prepareImages(source, chapter.images, start, metrics)
     styled.setSpan(ParagraphSpace(metrics.gapPx), 0, styled.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+    return styled
+}
+
+// Layout's API 23 constant is the same as the API 29 LineBreaker constant in the newer SDK annotations.
+@android.annotation.SuppressLint("WrongConstant")
+fun paginate(chapter: Chapter, start: Int, end: Int, metrics: PageMetrics, source: File? = null): PageLayout {
+    val styled = styleRange(chapter, start, end, metrics, source)
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
         textSize = metrics.sizePx
         typeface = metrics.typeface

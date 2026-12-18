@@ -28,6 +28,7 @@ enum class Panel {
     Terms, EditTerm, PickAlias, TermCard, Inherit, Restore, Licenses
 }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
+enum class ReadingMode(val label: String) { Curl("仿真翻页"), Scroll("上下滚动") }
 
 class ReaderModel(private val app: Application, private val state: SavedStateHandle) : AndroidViewModel(app) {
     private val store = app as QuietApplication
@@ -44,6 +45,11 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     var position by mutableStateOf(Position())
         private set
     var appearance by mutableStateOf(Appearance.read(prefs))
+        private set
+    var readingMode by mutableStateOf(ReadingMode.entries.find { it.name == prefs.getString("readingMode", null) }
+        ?: ReadingMode.Curl)
+        private set
+    internal var seekId by mutableStateOf(0L)
         private set
     var menu by mutableStateOf(false)
     private var currentPanel by mutableStateOf<Panel?>(null)
@@ -71,7 +77,9 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     private var searchJob: Job? = null
     private var searchTicket = 0L
     private var loadEpoch = 0L
-    private var atEnd = false
+    internal var atEnd by mutableStateOf(false)
+        private set
+    private var lastScrollSave = 0L
     private var styleChanged = false
     var failureKind: String? = null
         private set
@@ -94,6 +102,13 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun notify(message: String, action: String? = null, run: (() -> Unit)? = null) {
         messages.trySend(Notice(message, action, run))
+    }
+
+    fun chooseReadingMode(mode: ReadingMode) {
+        menu = false
+        if (readingMode == mode) return
+        readingMode = mode
+        prefs.edit().putString("readingMode", mode.name).apply()
     }
 
     fun changeStyle(value: Appearance) {
@@ -185,10 +200,23 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
 
     fun jump(target: Position) {
         val loaded = active ?: return
+        seekId++
         val p = loaded.doc.clamp(target)
         if (p != position) {
             position = p
             atEnd = false
+            save()
+        }
+    }
+
+    // A passive scroll must not trigger another programmatic seek or write to Room every frame.
+    internal fun scrolledTo(anchor: Position, end: Boolean, settled: Boolean) {
+        val loaded = active ?: return
+        position = loaded.doc.clamp(anchor)
+        atEnd = end
+        val now = android.os.SystemClock.uptimeMillis()
+        if (settled || now - lastScrollSave >= 1200) {
+            lastScrollSave = now
             save()
         }
     }

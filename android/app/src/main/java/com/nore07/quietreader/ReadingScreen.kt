@@ -1,10 +1,5 @@
 package com.nore07.quietreader
 
-import android.text.Spannable
-import android.text.SpannableString
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.UnderlineSpan
 import androidx.activity.compose.BackHandler
 
 import androidx.compose.foundation.background
@@ -20,19 +15,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -51,11 +42,14 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     var area by remember { mutableStateOf(IntSize.Zero) }
     val metrics = PageMetrics(area, style, with(density) { style.size.sp.toPx() },
         with(density) { style.paragraph.dp.roundToPx() })
-    val chunks = remember(chapter) { chunkBounds(chapter.text) }
+    val scrolling = model.readingMode == ReadingMode.Scroll
+    val chunks = remember(chapter, scrolling) {
+        if (scrolling) intArrayOf(0, chapter.text.length) else chunkBounds(chapter.text)
+    }
     val block = segmentAt(chunks, pos.offset)
     val start = chunks[block]
     val end = chunks[block + 1]
-    val layout = key(chapter, start, metrics) {
+    val layout = if (scrolling) null else key(chapter, start, metrics) {
         produceState<PageLayout?>(null, chapter, start, metrics) {
             if (metrics.area.width > 0 && metrics.area.height > 0) {
                 value = withContext(Dispatchers.Default) { paginate(chapter, start, end, metrics, loaded.source) }
@@ -67,11 +61,9 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val pageEnd = (layout?.edges?.get(page + 1) ?: 0) + start
     val endsChapter = layout != null && pageEnd == chapter.text.length
     val index = remember(model.terms) { TermIndex(model.terms) }
-    val marks = remember(index, chapter, pageStart, pageEnd) { index.matches(chapter.text, pageStart, pageEnd) }
-    val pageRef = remember { arrayOfNulls<PageText>(1) }
-    var selection by remember(layout, page) { mutableStateOf<SelectedWords?>(null) }
-    BackHandler(selection != null && model.panel == null) { pageRef[0]?.clearSelectionState() }
-    val last = endsChapter && pos.chapter == doc.chapters.lastIndex
+    val selection = remember(scrolling, metrics) { TextSelection() }
+    BackHandler(selection.owner != null && model.panel == null) { selection.owner?.clearSelectionState() }
+    val last = if (scrolling) model.atEnd else endsChapter && pos.chapter == doc.chapters.lastIndex
     LaunchedEffect(layout, last) { if (layout != null) model.reachedEnd(last) }
 
     fun turn(direction: Int) {
@@ -102,80 +94,27 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                 Icon(Icons.Default.MoreVert, "阅读菜单", Modifier.size(20.dp), tint = color.onSurfaceVariant)
             }
             Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { area = it }.testTag("readerPage")) {
-                if (layout != null) {
+                if (scrolling && area.width > 0 && area.height > 0) {
+                    key(metrics) { VerticalText(model, loaded, metrics, index, selection) }
+                } else if (layout != null) {
                     val raw = remember(layout, page) { layout.contents(page) }
-                    val displayed = if (raw.hasImages()) key(raw) {
-                        produceState(raw) {
-                            value = withContext(Dispatchers.IO) { raw.materializeImages() }
-                        }.value
-                    } else raw
-                    val match = model.search.hit?.takeIf { it.position.chapter == pos.chapter }
-                    val highlight = if (color.isNight) color.secondaryContainer.toArgb() else 0x97d8a12c.toInt()
-                    val contents = remember(displayed, match, marks, color.primary, highlight, pageStart) {
-                        if (match == null && marks.isEmpty()) displayed else SpannableString(displayed).apply {
-                            marks.forEach { mark ->
-                                val a = maxOf(0, mark.start - pageStart)
-                                val b = minOf(length, mark.end - pageStart)
-                                if (b > a) {
-                                    setSpan(UnderlineSpan(), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                    setSpan(ForegroundColorSpan(color.primary.toArgb()), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                                }
-                            }
-                            if (match != null) {
-                                val a = maxOf(0, match.position.offset - pageStart)
-                                val b = minOf(length, match.position.offset + match.length - pageStart)
-                                if (b > a) setSpan(BackgroundColorSpan(highlight), a, b, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            }
-                        }
-                    }
-                    val ink = color.onBackground.toArgb()
-                    AndroidView(
-                        factory = { PageText(it) },
-                        modifier = Modifier.fillMaxSize().semantics {
-                            customActions = listOf(
-                                CustomAccessibilityAction("上一页") { turn(-1); true },
-                                CustomAccessibilityAction("下一页") { turn(1); true },
-                                CustomAccessibilityAction("阅读菜单") { model.menu = true; true }
-                            )
-                        },
-                        update = { view ->
-                            pageRef[0] = view
-                            view.selectionChanged = { selection = it }
-                            view.selectionAction = { words, action ->
-                                model.selection(words.text, Position(pos.chapter, pageStart + words.from), action)
-                            }
-                            view.highlightColor = if (color.isNight) highlight else view.defaultHighlight
-                            view.display(contents, metrics, ink)
-                            view.turn = ::turn
-                            view.tap = { x, y ->
-                                val hit = view.hitOffset(x, y)?.plus(pageStart)
-                                val link = hit?.let { offset -> chapter.links.firstOrNull { offset in it.start until it.end } }
-                                val term = hit?.let { offset -> marks.firstOrNull { offset in it.start until it.end }?.term }
-                                when {
-                                    model.menu -> model.menu = false
-                                    term != null -> model.showTerm(term)
-                                    link != null -> {
-                                        val target = doc.follow(link.target)
-                                        if (target != null) model.navigate(target) else model.notify("未找到书内链接目标")
-                                    }
-                                    x < area.width * .3f -> turn(-1)
-                                    x > area.width * .70f -> turn(1)
-                                    else -> model.menu = true
-                                }
-                            }
-                        }
-                    )
+                    ReadableText(model, loaded, metrics, raw, Position(pos.chapter, pageStart), index, selection,
+                        Modifier.fillMaxSize(), turn = ::turn)
                 }
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { model.menu = !model.menu },
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                val chapterPercent = if (endsChapter) 1f else pageStart.toFloat() / chapter.text.length.coerceAtLeast(1)
+                val chapterPercent = when {
+                    endsChapter || last -> 1f
+                    scrolling -> doc.progressInChapter(pos)
+                    else -> pageStart.toFloat() / chapter.text.length.coerceAtLeast(1)
+                }
                 Text("本章 " + percent(chapterPercent), fontSize = 12.sp, color = color.onSurfaceVariant)
                 Text("全书 " + percent(doc.totalProgress(pos, last)), fontSize = 12.sp, color = color.onSurfaceVariant)
             }
         }
-        if (selection != null) {
-            SelectionActions(Modifier.align(Alignment.BottomCenter)) { pageRef[0]?.useSelection(it) }
+        if (selection.owner != null) {
+            SelectionActions(Modifier.align(Alignment.BottomCenter)) { selection.owner?.useSelection(it) }
         } else if (model.search.hit != null && !model.menu) SearchStrip(model, Modifier.align(Alignment.BottomCenter))
         if (model.menu) {
             ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))
@@ -187,19 +126,22 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
 @Composable
 fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
     Surface(modifier.fillMaxWidth(), shadowElevation = 4.dp) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = model::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "回到书架") }
-            Text(loaded.book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = { model.stepHistory(false) }, enabled = model.history.back.isNotEmpty()) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "跳转后退")
+        Column {
+            Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = model::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "回到书架") }
+                Text(loaded.book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { model.stepHistory(false) }, enabled = model.history.back.isNotEmpty()) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "跳转后退")
+                }
+                IconButton(onClick = { model.stepHistory(true) }, enabled = model.history.forward.isNotEmpty()) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "跳转前进")
+                }
+                if (loaded.book.format == "TXT") {
+                    TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
+                }
             }
-            IconButton(onClick = { model.stepHistory(true) }, enabled = model.history.forward.isNotEmpty()) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "跳转前进")
-            }
-            if (loaded.book.format == "TXT") {
-                TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
-            }
+            if (!loaded.doc.pdf) ReadingModePicker(model)
         }
     }
 }

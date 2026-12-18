@@ -26,6 +26,24 @@ class EpubFlowTest : ReaderDriver() {
         }
     }
 
+    @Test fun scrollingIllustratedTextFollowsALinkAndReturnsToOriginalReadingPosition() {
+        val html = """<h1>第一章 夜航</h1><p id="second">小舟靠岸，<a href="note.xhtml#n1">注一</a>。</p>
+            <p><img src="../images/light.png" alt="远处的灯"/></p>""" + "<p>河岸的灯一盏一盏地亮起来。</p>".repeat(60)
+        openFixture("夜航.epub", EpubFixture.create(3, body = html, picture = picture()))
+        ui.runOnIdle { model.chooseReadingMode(ReadingMode.Scroll) }
+        try {
+            waitFor { page()?.text?.contains("注一") == true && page()?.text?.hasImages() == true }
+            ui.capture("scroll-epub")
+            tapWord("注一")
+            waitFor { model.position.chapter == 1 && !model.menu }
+            ui.onNodeWithTag("scroll-block-1-0").assertIsDisplayed()
+            ui.runOnIdle { model.stepHistory(false) }
+            waitFor { model.position == Position() && page()?.text?.contains("注一") == true }
+            ui.onNodeWithTag("readerPage").performTouchInput { swipeUp() }
+            waitFor { model.position != Position() }
+        } finally { ui.runOnIdle { model.chooseReadingMode(ReadingMode.Curl) } }
+    }
+
     @Test fun nestedTocFootnoteAndSecondQuoteSurviveReflow() {
         for (v in 2..3) {
             openFixture("sample.epub", EpubFixture.create(v, picture = picture()))
