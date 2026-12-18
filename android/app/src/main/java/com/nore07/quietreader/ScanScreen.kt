@@ -310,6 +310,7 @@ private fun ScanSummary(scan: ScanModel) {
                         Text("已加入 " + result.added + " 本", fontWeight = FontWeight.Bold, fontSize = 23.sp)
                         Spacer(Modifier.height(8.dp))
                         Text("已在书架 " + result.duplicates + " 本  ·  失败 " + result.failures.size + " 个")
+                        if (result.missingCovers > 0) Text("有 " + result.missingCovers + " 张封面未能保存，书籍仍可阅读。")
                         if (result.remaining > 0) Text("已停止，还有 " + result.remaining + " 个未处理")
                     }
                 }

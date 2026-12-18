@@ -21,7 +21,7 @@ enum class ScanStage { Setup, Searching, Results, Importing, Summary }
 data class ScanFailure(val file: ScanFile, val reason: String)
 data class BatchResult(
     val added: Int = 0, val duplicates: Int = 0, val failures: List<ScanFailure> = emptyList(),
-    val remaining: Int = 0
+    val remaining: Int = 0, val missingCovers: Int = 0
 )
 
 /** Search results and selections survive rotation, but are never written to the shelf or backups. */
@@ -204,7 +204,7 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
 
     fun clearSelection() { selected = emptySet() }
 
-    fun addSelected(bySource: Boolean) {
+    fun addSelected(bySource: Boolean, keepTextCovers: Boolean = false) {
         if (stage != ScanStage.Results || selected.isEmpty()) return
         // Prefer the best match for naming and classification if several locations hold identical bytes.
         val choices = report.files.filter { it.file.key in selected && selectable(it) }.sortedByDescending { it.score }
@@ -218,19 +218,27 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
             val finished = mutableSetOf<String>()
             val added = mutableMapOf<String, Long>()
             var duplicates = 0
+            var missingCovers = 0
             for (item in choices) {
                 ensureActive()
                 if (stopping) break
                 try {
-                    val duplicate = withContext(store.io) {
+                    val (id, duplicate) = withContext(store.io) {
                         val library = store.library
                         val category = if (bySource) item.origin.label else ""
                         val loaded = library.importBook(item.importName, storage.open(item.file), initialCategory = category)
                         if (hideShelved) added[loaded.book.id] = loaded.source.length()
-                        loaded.duplicate
+                        loaded.book.id to loaded.duplicate
                     }
                     if (duplicate) duplicates++
                     finished += item.file.key
+                    if (keepTextCovers && showCovers && item.format == ScanFormat.TXT && item.companionImage != null) {
+                        val saved = try {
+                            store.shelfCovers.keepTextCover(id, previews.load(item))
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { false }
+                        if (!saved) missingCovers++
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     val reason = when (e) {
@@ -249,7 +257,7 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
                 recentCopies = added
             } else imported = imported + finished
             selected = selected - finished
-            batch = BatchResult(finished.size - duplicates, duplicates, failures, total - importing)
+            batch = BatchResult(finished.size - duplicates, duplicates, failures, total - importing, missingCovers)
             stage = ScanStage.Summary
             stopping = false
         }

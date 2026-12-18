@@ -31,9 +31,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -250,13 +247,9 @@ private val nightCovers = listOf(
 
 @Composable
 internal fun rememberVolume(book: Book): LiftedBook {
-    val dir = LocalContext.current.filesDir
+    val app = LocalContext.current.applicationContext as QuietApplication
     val volume = remember(book) { LiftedBook(book) }
-    LaunchedEffect(volume) {
-        if (book.cover.isNotEmpty()) {
-            volume.image = withContext(Dispatchers.IO) { EpubImages.decode(File(dir, "books/" + book.id), book.cover, 320, 460) }
-        }
-    }
+    LaunchedEffect(volume) { volume.image = app.shelfCovers.load(book) }
     return volume
 }
 
@@ -267,7 +260,8 @@ internal fun CoverArt(book: Book, cover: android.graphics.Bitmap?, modifier: Mod
     val (light, deep) = pairs[book.id.take(2).toInt(16) % pairs.size]
     BoxWithConstraints(modifier) {
         if (cover != null) {
-            Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(cover.asImageBitmap(), null, Modifier.fillMaxSize().testTag("shelfArt-" + book.id),
+                contentScale = ContentScale.Crop)
             return@BoxWithConstraints
         }
         val motif = (book.id.substring(2, 4).toInt(16) + book.id.substring(4, 6).toInt(16)) % 4

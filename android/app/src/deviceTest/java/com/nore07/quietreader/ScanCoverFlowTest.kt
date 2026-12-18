@@ -157,6 +157,70 @@ class ScanCoverFlowTest : ReaderDriver() {
         }
     }
 
+    @Test fun selectedSidecarAndPdfReturnAsBoundCoversWithoutReopeningTheScanTree() {
+        val app = ui.activity.application as QuietApplication
+        val root = DocumentsContract.buildTreeDocumentUri(app.packageName + ".scanfixtures", "collection")
+        val grove = art("松间", Color.rgb(40, 127, 87), Color.rgb(19, 57, 46))
+        val epub = EpubFixture.create(3, picture = art("海风", Color.rgb(40, 108, 156), Color.rgb(23, 50, 76)))
+        val pdf = illustratedPdf()
+        val txt = "山风吹进一间松木小屋。".toByteArray()
+        fun id(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").apply { update(bytes) }.bookId()
+        TreeFixtures.entries = listOf(
+            Entry("collection", "", "电子书"),
+            Entry("epub", "collection", "海风.epub", epub),
+            Entry("pdf", "collection", "山下.pdf", pdf),
+            Entry("txt", "collection", "松间.txt", txt),
+            Entry("image", "collection", "松间.png", grove, "image/png")
+        )
+        TreeFixtures.opened.clear()
+        val old = ui.runOnIdle { scan.showCovers to scan.hideShelved }
+        try {
+            ui.runOnIdle {
+                model.closeBook()
+                model.changeStyle(Appearance(paper = Paper.White))
+                scan.enableShelfFilter(false)
+                scan.enableCovers(true)
+                scan.show()
+            }
+            waitFor { !scan.loading }
+            ui.runOnIdle { scan.addFolder(root, true) }
+            waitFor { scan.stage == ScanStage.Results }
+            ui.runOnIdle { scan.toggle(scan.report.files) }
+            waitFor { scan.selected.size == 3 }
+            ui.onNodeWithTag("scanAdd").performClick()
+            ui.onNodeWithText("保存 TXT 同名封面缩略图").assertIsOff().performClick()
+            click("确认加入")
+            waitFor { scan.stage == ScanStage.Summary }
+            ui.runOnIdle { assertTrue(scan.batch.failures.isEmpty()) }
+            val volumes = listOf(epub to "海风", pdf to "山下", txt to "松间")
+            volumes.forEach { (bytes, title) -> app.library.editBook(id(bytes), title, "装帧样书", false) }
+            TreeFixtures.entries = emptyList()
+            TreeFixtures.opened.clear()
+            ui.runOnIdle { scan.leave(true) }
+            ui.waitUntil(5000) { ui.onAllNodesWithText("装帧样书").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("装帧样书").performScrollTo().performClick()
+            val pixels = volumes.map { (bytes, _) ->
+                val tag = "shelfArt-" + id(bytes)
+                ui.waitUntil(12000) { ui.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                ui.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed().captureToImage().toPixelMap()
+            }
+            ui.capture("bookcase-originals")
+            assertTrue(pixels[0].let { it[it.width / 2, it.height / 3].blue > .5f })
+            assertTrue(pixels[1].let { it[it.width / 2, it.height / 3].red > .6f })
+            assertTrue(pixels[2].let { it[it.width / 2, it.height / 3].green > .4f })
+            assertTrue(TreeFixtures.opened.isEmpty())
+        } finally {
+            ui.runOnIdle {
+                scan.enableCovers(old.first)
+                scan.enableShelfFilter(old.second)
+                scan.leave(true)
+                model.changeStyle(Appearance())
+            }
+            TreeFixtures.entries = emptyList()
+            TreeFixtures.opened.clear()
+        }
+    }
+
     @Test fun cancelledStreamReleasesTheNextPreviewAndAllTemporaryFiles() {
         val app = ui.activity.application as QuietApplication
         check(app.packageName.endsWith(".qa"))

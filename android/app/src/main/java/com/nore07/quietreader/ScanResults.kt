@@ -43,6 +43,7 @@ fun ScanResults(scan: ScanModel) {
     var selectedOnly by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var bySource by remember { mutableStateOf(false) }
+    var keepTextCovers by remember(confirm) { mutableStateOf(false) }
     var formatMenu by remember { mutableStateOf(false) }
     val selected = scan.selected
     val allowed = if (selectedOnly) selected else null
@@ -241,9 +242,18 @@ fun ScanResults(scan: ScanModel) {
                     Text("按来源设置新书分类")
                 }
                 ScanNote("来源根据文件夹推测，可在书架上修改。")
+                if (scan.showCovers && report.files.any { it.file.key in selected && it.companionImage != null }) {
+                    Row(Modifier.fillMaxWidth().toggleable(keepTextCovers, role = Role.Checkbox) { keepTextCovers = it }
+                        .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(keepTextCovers, null)
+                        Spacer(Modifier.width(10.dp))
+                        Text("保存 TXT 同名封面缩略图")
+                    }
+                    ScanNote("仅为所选书籍在本机保留小图。移出书架后与书籍副本一同保留。")
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { confirm = false; scan.addSelected(bySource) }) { Text("确认加入") } },
+        confirmButton = { TextButton(onClick = { scan.addSelected(bySource, keepTextCovers); confirm = false }) { Text("确认加入") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("继续挑选") } }
     )
 }

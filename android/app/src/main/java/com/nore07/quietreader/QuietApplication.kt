@@ -14,6 +14,7 @@ class QuietApplication : Application() {
     val writes = CoroutineScope(SupervisorJob() + io)
     val library by lazy { Library(File(filesDir, "books"), database) }
     val scanCovers by lazy { ScanCovers(this) }
+    internal val shelfCovers by lazy { ShelfCovers(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +33,7 @@ class QuietApplication : Application() {
             EpubImages.clear()
             PdfBook.clear()
             scanCovers.clear()
+            shelfCovers.clear()
         }
     }
 }
