@@ -40,6 +40,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE removed=0 ORDER BY opened DESC, added DESC, title")
     fun shelf(): Flow<List<Book>>
 
+    @Query("SELECT id FROM books WHERE removed=0")
+    fun activeIds(): List<String>
+
     @Query("SELECT * FROM books WHERE id=:id")
     fun find(id: String): Book?
 

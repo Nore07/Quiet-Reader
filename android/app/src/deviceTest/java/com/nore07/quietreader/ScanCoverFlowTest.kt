@@ -98,9 +98,11 @@ class ScanCoverFlowTest : ReaderDriver() {
         TreeFixtures.opened.clear()
         val style = ui.runOnIdle { model.appearance }
         val oldPreference = ui.runOnIdle { scan.showCovers }
+        val oldFilter = ui.runOnIdle { scan.hideShelved }
         try {
             ui.runOnIdle {
                 model.changeStyle(Appearance())
+                scan.enableShelfFilter(false)
                 scan.show()
             }
             waitFor { !scan.loading }
@@ -144,7 +146,12 @@ class ScanCoverFlowTest : ReaderDriver() {
             assertEquals(2, TreeFixtures.opened.count { it == "ocean" })
             assertFalse(TreeFixtures.opened.contains("grove"))
         } finally {
-            ui.runOnIdle { model.changeStyle(style); scan.enableCovers(oldPreference); scan.leave(true) }
+            ui.runOnIdle {
+                model.changeStyle(style)
+                scan.enableCovers(oldPreference)
+                scan.enableShelfFilter(oldFilter)
+                scan.leave(true)
+            }
             TreeFixtures.entries = emptyList()
             TreeFixtures.opened.clear()
         }

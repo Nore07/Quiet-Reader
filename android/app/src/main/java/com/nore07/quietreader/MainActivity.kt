@@ -17,12 +17,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 
 class MainActivity : ComponentActivity() {
     val model: ReaderModel by viewModels()
-    val scan: ScanModel by viewModels()
+    // Use this activity's application, not the first application cached by a process-wide factory.
+    val scan: ScanModel by viewModels { AndroidViewModelFactory(application) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

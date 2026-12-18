@@ -12,12 +12,14 @@ import java.io.FileNotFoundException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** Only the isolated QA process can see these synthetic documents. No filesystem paths from requests. */
 class TreeFixtures : ContentProvider() {
     data class Entry(val id: String, val parent: String, val name: String, val bytes: ByteArray? = null,
                      val type: String = if (bytes == null) Document.MIME_TYPE_DIR else "application/octet-stream",
-                     val pipe: Boolean = false, val waitFor: CountDownLatch? = null)
+                     val pipe: Boolean = false, val waitFor: CountDownLatch? = null,
+                     val reportedSize: Long? = bytes?.size?.toLong(), val denied: Boolean = false)
 
     companion object {
         @Volatile var entries = emptyList<Entry>()
@@ -38,7 +40,7 @@ class TreeFixtures : ContentProvider() {
                         Document.COLUMN_DOCUMENT_ID -> entry.id
                         Document.COLUMN_DISPLAY_NAME -> entry.name
                         Document.COLUMN_MIME_TYPE -> entry.type
-                        Document.COLUMN_SIZE -> entry.bytes?.size
+                        Document.COLUMN_SIZE -> entry.reportedSize
                         else -> null
                     }
                 })
@@ -51,14 +53,21 @@ class TreeFixtures : ContentProvider() {
         val id = DocumentsContract.getDocumentId(uri)
         opened += id
         val entry = entries.singleOrNull { it.id == id } ?: throw FileNotFoundException()
+        if (entry.denied) throw SecurityException()
         val fixture = entry.bytes ?: throw FileNotFoundException()
         if (entry.pipe) {
-            return openPipeHelper(uri, entry.type, null, fixture) { output, _, _, _, _ ->
+            // Espresso waits for openPipeHelper's AsyncTask. An external provider can keep
+            // writing while the UI is interactive, so use an independent writer in this fixture.
+            val (input, output) = ParcelFileDescriptor.createPipe()
+            thread(name = "scan-fixture", isDaemon = true) {
                 try {
-                    entry.waitFor?.await(8, TimeUnit.SECONDS)
-                    ParcelFileDescriptor.AutoCloseOutputStream(output).use { it.write(fixture) }
+                    ParcelFileDescriptor.AutoCloseOutputStream(output).use {
+                        entry.waitFor?.await(8, TimeUnit.SECONDS)
+                        it.write(fixture)
+                    }
                 } catch (_: java.io.IOException) { /* Cancelled by the reader. */ }
             }
+            return input
         }
         val copy = File.createTempFile("scan-fixture", ".bin", requireNotNull(context).cacheDir)
         return try {

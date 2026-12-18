@@ -6,11 +6,8 @@ import android.graphics.Bitmap
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.system.Os
-import android.system.OsConstants
-import android.system.StructPollfd
 import android.util.LruCache
 import java.io.File
-import java.io.IOException
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +69,7 @@ class ScanCovers(private val context: Context) {
         val signal = CancellationSignal()
         continuation.invokeOnCancellation { signal.cancel() }
         try {
-            val descriptor = storage.previewDescriptor(file, signal)
+            val descriptor = storage.readOnlyDescriptor(file, signal)
             continuation.resume(descriptor) { _, handle, _ -> handle.close() }
         } catch (error: Exception) { continuation.resumeWithException(error) }
     }
@@ -96,27 +93,11 @@ class ScanCovers(private val context: Context) {
         // Limit the temporary data, use no original filenames and never add it to the library.
         val temporary = File.createTempFile("scan-preview-", ".tmp", context.cacheDir)
         try {
-            ParcelFileDescriptor.AutoCloseInputStream(source).use { input ->
-                temporary.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    // Reading an idle pipe blocks even after its row is gone. Poll before each
-                    // read so a stalled provider cannot hold the preview queue indefinitely.
-                    val ready = arrayOf(StructPollfd().apply {
-                        fd = source.fileDescriptor
-                        events = OsConstants.POLLIN.toShort()
-                    })
-                    var count = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        if (Os.poll(ready, 100) == 0) continue
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        count += n
-                        if (count > max) throw IOException()
-                        output.write(buffer, 0, n)
-                    }
-                }
+            val jobContext = currentCoroutineContext()
+            val complete = temporary.outputStream().use { output ->
+                source.readBounded(max, { jobContext.ensureActive() }) { block, n -> output.write(block, 0, n) }
             }
+            if (!complete) return null
             return when (format) {
                 ScanFormat.EPUB -> EpubBook.preview(temporary)
                 ScanFormat.PDF -> ParcelFileDescriptor.open(temporary, ParcelFileDescriptor.MODE_READ_ONLY).use {

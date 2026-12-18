@@ -32,6 +32,7 @@ class ScanFlowTest : ReaderDriver() {
         val story = ("第一章 初夏\n" + "林间有风，窗前有月。".repeat(70) + System.nanoTime()).toByteArray()
         val before = app.database.books().records()
         val oldPreference = ui.runOnIdle { scan.showCovers }
+        val oldFilter = ui.runOnIdle { scan.hideShelved }
         TreeFixtures.entries = listOf(
             Entry("root", "", "本机"), Entry("wx", "root", "微信"), Entry("qq", "root", "QQfile_recv"),
             Entry("down", "root", "Download"), Entry("books", "root", "电子书"),
@@ -55,6 +56,8 @@ class ScanFlowTest : ReaderDriver() {
         try {
             click("扫描找书")
             waitFor { !scan.loading }
+            if (oldFilter) ui.onNodeWithText("隐藏已入架的书").performScrollTo().performClick()
+            assertFalse(ui.runOnIdle { scan.hideShelved })
             if (oldPreference) ui.onNodeWithText("显示封面").performScrollTo().performClick()
             assertFalse(ui.runOnIdle { scan.showCovers })
             ui.capture("scan-setup")
@@ -75,6 +78,7 @@ class ScanFlowTest : ReaderDriver() {
             assertTrue(ui.runOnIdle { scan.selected.isEmpty() })
             click("重新扫描")
             assertFalse(ui.runOnIdle { scan.showCovers })
+            assertFalse(ui.runOnIdle { scan.hideShelved })
             click("全部可读")
             click("开始扫描")
             waitFor { scan.stage == ScanStage.Results }
@@ -113,7 +117,7 @@ class ScanFlowTest : ReaderDriver() {
             click("返回书架")
             waitFor { scan.stage == null }
         } finally {
-            ui.runOnIdle { scan.enableCovers(oldPreference) }
+            ui.runOnIdle { scan.enableCovers(oldPreference); scan.enableShelfFilter(oldFilter) }
             IntentStubberRegistry.reset()
             TreeFixtures.entries = emptyList()
             TreeFixtures.opened.clear()
@@ -137,8 +141,9 @@ class ScanFlowTest : ReaderDriver() {
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
         }
         val appearance = ui.runOnIdle { model.appearance }
+        val oldFilter = ui.runOnIdle { scan.hideShelved }
         try {
-            ui.runOnIdle { model.changeStyle(Appearance(Paper.Night)) }
+            ui.runOnIdle { model.changeStyle(Appearance(Paper.Night)); scan.enableShelfFilter(false) }
             click("扫描找书")
             waitFor { !scan.loading }
             click("PDF")
@@ -174,7 +179,7 @@ class ScanFlowTest : ReaderDriver() {
             waitFor { scan.folders.isEmpty() && !scan.loading }
             assertTrue(TreeFixtures.opened.isEmpty())
         } finally {
-            ui.runOnIdle { model.changeStyle(appearance) }
+            ui.runOnIdle { model.changeStyle(appearance); scan.enableShelfFilter(oldFilter) }
             IntentStubberRegistry.reset()
             TreeFixtures.entries = emptyList()
             TreeFixtures.opened.clear()

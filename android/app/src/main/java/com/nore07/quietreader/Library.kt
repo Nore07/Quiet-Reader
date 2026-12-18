@@ -12,6 +12,9 @@ import java.security.MessageDigest
 
 data class Loaded(val book: Book, val doc: Document, val source: File, val duplicate: Boolean = false)
 
+/** Shared by import and scanning. The ID uses the original bytes, independent of name and metadata. */
+internal fun MessageDigest.bookId(): String = digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+
 /** Blocking library operations run on the model's serial I/O dispatcher. */
 class Library(
     private val directory: File,
@@ -35,6 +38,15 @@ class Library(
         return File(directory, id)
     }
 
+    /** Read only local file sizes. If a private copy is missing, allow the original to repair it. */
+    internal fun shelfFiles(): Map<String, Long> = buildMap {
+        for (id in db.books().activeIds()) {
+            if (!validId.matches(id)) continue
+            val local = file(id)
+            if (local.isFile) local.length().takeIf { it > 0L }?.let { put(id, it) }
+        }
+    }
+
     fun importBook(
         label: String, input: InputStream, encoding: String = "auto", initialCategory: String = ""
     ): Loaded = input.use { source ->
@@ -56,7 +68,7 @@ class Library(
                 }
                 out.fd.sync()
             }
-            val id = md.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            val id = md.bookId()
             val prior = db.books().find(id)
             val format = prior?.format ?: label.substringAfterLast('.', "txt").uppercase()
             val doc = parse(tmp, format, prior?.encoding ?: encoding)

@@ -5,8 +5,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructPollfd
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.net.toUri
@@ -16,6 +18,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
 
 /** The two enumeration backends share filtering, traversal, duplicate detection and cancellation. */
 class ScanStorage(context: Context) {
@@ -118,8 +121,8 @@ class ScanStorage(context: Context) {
         return uri
     }
 
-    /** The preview and the final import independently recheck the file and its grant. */
-    fun previewDescriptor(file: ScanFile, signal: CancellationSignal): ParcelFileDescriptor {
+    /** Each comparison, preview and final import independently checks the file and its grant. */
+    internal fun readOnlyDescriptor(file: ScanFile, signal: CancellationSignal): ParcelFileDescriptor {
         val uri = checkedUri(file)
         if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
             return resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException()
@@ -129,9 +132,51 @@ class ScanStorage(context: Context) {
         return try { ParcelFileDescriptor.dup(handle) } finally { Os.close(handle) }
     }
 
+    internal fun fingerprint(file: ScanFile, limit: Long, signal: CancellationSignal): String? {
+        signal.throwIfCanceled()
+        val md = MessageDigest.getInstance("SHA-256")
+        return readOnlyDescriptor(file, signal).use { source ->
+            if (source.statSize > limit) return null
+            val complete = source.readBounded(limit, signal::throwIfCanceled) { block, n ->
+                md.update(block, 0, n)
+            }
+            if (complete) md.bookId() else null
+        }
+    }
+
     fun open(file: ScanFile): InputStream {
         val uri = checkedUri(file)
         return if (uri.scheme == ContentResolver.SCHEME_CONTENT) resolver.openInputStream(uri) ?: throw IOException()
         else Files.newInputStream(File(requireNotNull(uri.path)).toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+}
+
+/** Consume a read-only descriptor once. Never compare or preview a truncated prefix. */
+internal fun ParcelFileDescriptor.readBounded(
+    limit: Long, check: () -> Unit, consume: (ByteArray, Int) -> Unit
+): Boolean {
+    val pipe = if (statSize < 0) arrayOf(StructPollfd().apply {
+        fd = fileDescriptor
+        events = OsConstants.POLLIN.toShort()
+    }) else null
+    ParcelFileDescriptor.AutoCloseInputStream(this).use { input ->
+        val block = ByteArray(64 * 1024)
+        var count = 0L
+        var lastRead = SystemClock.elapsedRealtime()
+        while (true) {
+            check()
+            // Some document providers send a pipe. Do not get trapped in read() on an idle pipe.
+            if (pipe != null && Os.poll(pipe, 100) == 0) {
+                if (SystemClock.elapsedRealtime() - lastRead > 4_000) throw IOException()
+                continue
+            }
+            val n = input.read(block)
+            if (n < 0) return true
+            if (n == 0) throw IOException()
+            if (pipe != null) lastRead = SystemClock.elapsedRealtime()
+            count += n
+            if (count > limit) return false
+            consume(block, n)
+        }
     }
 }

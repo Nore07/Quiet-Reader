@@ -130,12 +130,22 @@ fun ScanResults(scan: ScanModel) {
                 ScanNote(note + extra)
                 Spacer(Modifier.height(10.dp))
             }
+            if (report.unverified.isNotEmpty()) item {
+                ScanNote("有 " + report.unverified.size + " 个文件未能完成核对，已保留在结果中。")
+                Spacer(Modifier.height(8.dp))
+            }
+            if (report.hidden > 0 && report.files.isNotEmpty()) item {
+                ScanNote("已隐藏 " + report.hidden + " 个已入架文件")
+                Spacer(Modifier.height(6.dp))
+            }
             if (report.files.isEmpty()) item {
                 Surface(shape = RoundedCornerShape(18.dp), color = colors.surfaceVariant) {
                     Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                        Text("没找到匹配的电子书", fontWeight = FontWeight.Bold)
+                        Text(if (report.hidden > 0) "找到的书都已在书架" else "没找到匹配的电子书",
+                            fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
-                        ScanNote("可以选择全部可读格式，或把下载、网盘和聊天应用保存文件的位置加入扫描范围。")
+                        ScanNote(if (report.hidden > 0) "已隐藏 " + report.hidden + " 个已入架文件。可以更换文件夹或关闭「隐藏已入架的书」后重新扫描。"
+                            else "可以选择全部可读格式，或把下载、网盘和聊天应用保存文件的位置加入扫描范围。")
                         TextButton(onClick = { scan.leave(false) }) { Text("调整扫描范围") }
                     }
                 }

@@ -32,6 +32,8 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
     private val options = app.getSharedPreferences("scan", Application.MODE_PRIVATE)
     var showCovers by mutableStateOf(options.getBoolean("showCovers", true))
         private set
+    var hideShelved by mutableStateOf(options.getBoolean("hideShelved", true))
+        private set
     val previews get() = store.scanCovers
 
     fun enableCovers(enabled: Boolean) {
@@ -40,7 +42,13 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         options.edit { putBoolean("showCovers", enabled) }
     }
 
+    fun enableShelfFilter(enabled: Boolean) {
+        hideShelved = enabled
+        options.edit { putBoolean("hideShelved", enabled) }
+    }
+
     private var signal: CancellationSignal? = null
+    private var recentCopies = emptyMap<String, Long>()
     private val empty = ScanReport(emptyList(), ScanProgress(), ScanEnd.Complete)
     var stage by mutableStateOf<ScanStage?>(null)
         private set
@@ -139,22 +147,36 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         val roots = folders.filter { it.uri in enabledFolders }.map { it.directory }
         if (!shared && roots.isEmpty()) { message = "请先添加或勾选文件夹"; return }
         if (needsPermission()) { message = "未获共享存储权限，你仍可选择指定文件夹"; return }
+        val types = formats
+        val matchImages = showCovers
+        val allVolumes = shared
+        search { cancel ->
+            val dirs = if (allVolumes) access.volumes() else roots
+            if (dirs.isEmpty()) throw IOException()
+            storage.scan(dirs, types, cancel, matchCovers = matchImages) { progress = it }
+        }
+    }
+
+    private fun search(added: Map<String, Long>? = null, collect: (CancellationSignal) -> ScanReport) {
+        val compare = hideShelved
         val cancel = CancellationSignal()
         signal = cancel
         progress = ScanProgress()
         stopping = false
         message = ""
         stage = ScanStage.Searching
-        val types = formats
-        val matchImages = showCovers
-        val allVolumes = shared
         viewModelScope.launch {
             try {
                 report = withContext(Dispatchers.IO) {
-                    val dirs = if (allVolumes) access.volumes() else roots
-                    if (dirs.isEmpty()) throw IOException()
-                    storage.scan(dirs, types, cancel, matchCovers = matchImages) { snapshot -> progress = snapshot }
+                    val found = collect(cancel)
+                    if (!compare || found.files.isEmpty()) return@withContext found
+                    val shelf = added ?: withContext(store.io) { store.library.shelfFiles() }
+                    found.excludingShelf(shelf, stopped = { cancel.isCanceled }, update = { progress = it }) { file, limit ->
+                        storage.fingerprint(file, limit, cancel)
+                    }
                 }
+                progress = report.progress
+                if (selected.isNotEmpty()) selected = selected.intersect(report.files.mapTo(hashSetOf()) { it.file.key })
                 stage = ScanStage.Results
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
@@ -194,6 +216,7 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val failures = mutableListOf<ScanFailure>()
             val finished = mutableSetOf<String>()
+            val added = mutableMapOf<String, Long>()
             var duplicates = 0
             for (item in choices) {
                 ensureActive()
@@ -202,7 +225,9 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
                     val duplicate = withContext(store.io) {
                         val library = store.library
                         val category = if (bySource) item.origin.label else ""
-                        library.importBook(item.importName, storage.open(item.file), initialCategory = category).duplicate
+                        val loaded = library.importBook(item.importName, storage.open(item.file), initialCategory = category)
+                        if (hideShelved) added[loaded.book.id] = loaded.source.length()
+                        loaded.duplicate
                     }
                     if (duplicate) duplicates++
                     finished += item.file.key
@@ -219,7 +244,10 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
                 }
                 importing++
             }
-            imported = imported + finished
+            if (hideShelved) {
+                report = report.withoutKeys(finished)
+                recentCopies = added
+            } else imported = imported + finished
             selected = selected - finished
             batch = BatchResult(finished.size - duplicates, duplicates, failures, total - importing)
             stage = ScanStage.Summary
@@ -227,12 +255,21 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun review() { if (stage == ScanStage.Summary) stage = ScanStage.Results }
+    fun review() {
+        if (stage != ScanStage.Summary) return
+        val remaining = report
+        val added = recentCopies
+        recentCopies = emptyMap()
+        // Include unselected copies of the newly added books without walking the folders again.
+        if (added.isNotEmpty() && remaining.files.isNotEmpty()) search(added) { remaining }
+        else stage = ScanStage.Results
+    }
 
     fun leave(close: Boolean) {
         if (stage == ScanStage.Searching || stage == ScanStage.Importing) { stop(); return }
         selected = emptySet()
         imported = emptySet()
+        recentCopies = emptyMap()
         previews.clear()
         report = empty
         batch = BatchResult()

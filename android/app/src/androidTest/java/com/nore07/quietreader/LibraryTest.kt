@@ -53,6 +53,15 @@ class LibraryTest {
         assertEquals(edited, restored.book)
     }
 
+    @Test fun shelfComparisonIncludesOnlyActiveBooksWithALocalCopy() {
+        val bytes = "同名书保留修订版".toByteArray()
+        val book = library.importBook("原件.txt", bytes.inputStream()).book
+        db.books().put(book.copy(id = "a".repeat(64))) // A record without a file can be repaired by re-import.
+        assertEquals(mapOf(book.id to bytes.size.toLong()), library.shelfFiles())
+        db.books().put(book.copy(removed = true))
+        assertTrue(library.shelfFiles().isEmpty())
+    }
+
     @Test fun duplicatesKeepProgressAndNamesDoNotConflateBooks() {
         val bytes = "第一章 甲\n正文\n第二章 乙\n短句".toByteArray()
         val first = library.importBook("相同.txt", bytes.inputStream())

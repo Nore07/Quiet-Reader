@@ -61,7 +61,8 @@ fun ScanScreen(scan: ScanModel) {
             }
             val heading = when (stage) {
                 ScanStage.Setup, ScanStage.Searching -> "扫描找书"
-                ScanStage.Results -> "找到 " + scan.report.files.size + " 个文件"
+                ScanStage.Results -> if (scan.report.files.isEmpty() && scan.report.hidden > 0) "扫描结果"
+                    else "找到 " + scan.report.files.size + " 个文件"
                 ScanStage.Importing -> "加入书架"
                 ScanStage.Summary -> "入架结果"
             }
@@ -181,16 +182,17 @@ private fun ScanSetup(scan: ScanModel) {
             }
             Spacer(Modifier.height(18.dp))
             Surface(shape = RoundedCornerShape(18.dp), color = colors.surfaceVariant) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth().toggleable(scan.showCovers, role = Role.Switch) {
-                        scan.enableCovers(it)
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Text("显示封面", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                        Switch(checked = scan.showCovers, onCheckedChange = null, colors = SwitchDefaults.colors(
-                            checkedTrackColor = colors.actionFill, checkedThumbColor = colors.actionInk))
-                    }
-                    ScanNote(if (scan.showCovers) "仅为可见结果读取 EPUB 封面、PDF 首页或 TXT 同目录的同名图片。确认后才加入书架。"
-                        else "只查看文件名、格式、大小和目录等信息。确认入架后才打开所选文件。")
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    ScanOption("隐藏已入架的书", scan.hideShelved, scan::enableShelfFilter)
+                    ScanNote(if (scan.hideShelved) "在本机读取可能重复的文件来核对内容。改名的副本也会隐藏。"
+                        else "保留已入架文件，确认加入时仍会去重。")
+                    HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = colors.outlineVariant)
+                    ScanOption("显示封面", scan.showCovers, scan::enableCovers)
+                    ScanNote(when {
+                        scan.showCovers -> "仅为可见结果读取 EPUB 封面、PDF 首页或 TXT 同名图片。确认后才加入书架。"
+                        scan.hideShelved -> "不加载封面，只在核对重复或确认入架时打开文件。"
+                        else -> "只查看文件名、格式、大小和目录等信息。确认入架后才打开所选文件。"
+                    })
                 }
             }
         }
@@ -232,6 +234,17 @@ private fun ScanSetup(scan: ScanModel) {
 }
 
 @Composable
+private fun ScanOption(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        Switch(checked = checked, onCheckedChange = null, colors = SwitchDefaults.colors(
+            checkedTrackColor = colors.actionFill, checkedThumbColor = colors.actionInk))
+    }
+}
+
+@Composable
 private fun ScanHeading(title: String) {
     Text(title, Modifier.padding(bottom = 6.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onBackground)
@@ -257,15 +270,25 @@ private fun ScanRunning(scan: ScanModel, searching: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        if (searching) CircularProgressIndicator() else LinearProgressIndicator(
-            progress = { scan.importing.toFloat() / scan.total.coerceAtLeast(1) }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(24.dp))
         val progress = scan.progress
-        Text(if (searching) "已找到 " + progress.matches + " 个文件" else "已处理 " + scan.importing + " / " + scan.total,
-            color = colors.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        val comparing = searching && progress.candidates > 0
+        if (searching && !comparing) CircularProgressIndicator() else LinearProgressIndicator(
+            progress = {
+                if (comparing) progress.checked.toFloat() / progress.candidates
+                else scan.importing.toFloat() / scan.total.coerceAtLeast(1)
+            }, color = colors.trackFill, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(24.dp))
+        Text(when {
+            comparing -> "正在核对书架 " + progress.checked + " / " + progress.candidates
+            searching -> "已找到 " + progress.matches + " 个文件"
+            else -> "已处理 " + scan.importing + " / " + scan.total
+        }, color = colors.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
-        ScanNote(if (searching) "已检查 " + progress.directories + " 个文件夹，停止后可查看已有结果"
-            else "停止后将完成当前这一本，已加入的书会保留")
+        ScanNote(when {
+            comparing -> "只隐藏内容一致的文件，停止后保留未核对的文件。"
+            searching -> "已检查 " + progress.directories + " 个文件夹，停止后可查看已有结果"
+            else -> "停止后将完成当前这一本，已加入的书会保留"
+        })
         Spacer(Modifier.height(18.dp))
         OutlinedButton(onClick = scan::stop, enabled = !scan.stopping) {
             Text(if (scan.stopping) "正在停止…" else if (searching) "停止并查看" else "停止加入")

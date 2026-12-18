@@ -11,9 +11,15 @@ data class ScanEntry(
     val size: Long? = null, val mime: String? = null, val modified: Long = 0
 )
 
-data class ScanProgress(val directories: Int = 0, val matches: Int = 0, val skipped: Int = 0)
+data class ScanProgress(
+    val directories: Int = 0, val matches: Int = 0, val skipped: Int = 0,
+    val checked: Int = 0, val candidates: Int = 0
+)
 enum class ScanEnd { Complete, Stopped, Limit }
-data class ScanReport(val files: List<FoundBook>, val progress: ScanProgress, val end: ScanEnd)
+data class ScanReport(
+    val files: List<FoundBook>, val progress: ScanProgress, val end: ScanEnd,
+    val hidden: Int = 0, val unverified: Set<String> = emptySet()
+)
 
 private class EndWalk(val reason: ScanEnd) : RuntimeException()
 
