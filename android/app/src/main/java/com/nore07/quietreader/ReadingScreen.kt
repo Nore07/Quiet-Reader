@@ -128,7 +128,7 @@ fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
                     TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
                 }
             }
-            if (!loaded.doc.pdf) ReadingModePicker(model)
+            ReadingModePicker(model)
         }
     }
 }
