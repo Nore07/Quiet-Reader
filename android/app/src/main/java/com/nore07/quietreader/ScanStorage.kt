@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.core.net.toUri
@@ -44,8 +47,8 @@ class ScanStorage(context: Context) {
     private fun documentKey(uri: Uri, id: String) = uri.authority + ":" + id
 
     fun scan(roots: List<ScanDirectory>, formats: Set<ScanFormat>, signal: CancellationSignal,
-             update: (ScanProgress) -> Unit): ScanReport =
-        walkBooks(roots, formats, stopped = { signal.isCanceled }, update = update) { current, send ->
+             matchCovers: Boolean = true, update: (ScanProgress) -> Unit): ScanReport =
+        walkBooks(roots, formats, stopped = { signal.isCanceled }, update = update, matchCovers = matchCovers) { current, send ->
             val uri = current.location.toUri()
             when (uri.scheme) {
                 ContentResolver.SCHEME_FILE -> readDirectory(uri, signal, send)
@@ -100,21 +103,35 @@ class ScanStorage(context: Context) {
         }
     }
 
-    /** Only called for confirmed selections. Never request a writable descriptor for an original. */
-    fun open(file: ScanFile): InputStream {
+    private fun checkedUri(file: ScanFile): Uri {
         val uri = file.location.toUri()
-        return when (uri.scheme) {
+        when (uri.scheme) {
             ContentResolver.SCHEME_CONTENT -> {
                 require(DocumentsContract.isTreeUri(uri) && documentKey(uri, DocumentsContract.getDocumentId(uri)) == file.key)
-                resolver.openInputStream(uri) ?: throw IOException()
             }
             ContentResolver.SCHEME_FILE -> {
                 require(file.key == file.location)
-                val path = checkedFile(uri).toPath()
-                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw IOException()
-                Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)
+                if (!Files.isRegularFile(checkedFile(uri).toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException()
             }
             else -> throw IOException()
         }
+        return uri
+    }
+
+    /** The preview and the final import independently recheck the file and its grant. */
+    fun previewDescriptor(file: ScanFile, signal: CancellationSignal): ParcelFileDescriptor {
+        val uri = checkedUri(file)
+        if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+            return resolver.openFileDescriptor(uri, "r", signal) ?: throw IOException()
+        }
+        val flags = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK
+        val handle = Os.open(requireNotNull(uri.path), flags, 0)
+        return try { ParcelFileDescriptor.dup(handle) } finally { Os.close(handle) }
+    }
+
+    fun open(file: ScanFile): InputStream {
+        val uri = checkedUri(file)
+        return if (uri.scheme == ContentResolver.SCHEME_CONTENT) resolver.openInputStream(uri) ?: throw IOException()
+        else Files.newInputStream(File(requireNotNull(uri.path)).toPath(), LinkOption.NOFOLLOW_LINKS)
     }
 }

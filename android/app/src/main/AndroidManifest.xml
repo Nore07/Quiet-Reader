@@ -9,6 +9,11 @@
         android:icon="@drawable/quietreader"
         android:theme="@style/Theme.QuietReader"
         android:usesCleartextTraffic="false">
+        <service
+            android:name=".PdfCoverService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":pdf_cover" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

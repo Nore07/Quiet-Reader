@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
@@ -28,6 +29,17 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
     private val store = app as QuietApplication
     private val storage = ScanStorage(app)
     private val access = ScanAccess(app, storage)
+    private val options = app.getSharedPreferences("scan", Application.MODE_PRIVATE)
+    var showCovers by mutableStateOf(options.getBoolean("showCovers", true))
+        private set
+    val previews get() = store.scanCovers
+
+    fun enableCovers(enabled: Boolean) {
+        showCovers = enabled
+        if (!enabled) previews.clear()
+        options.edit { putBoolean("showCovers", enabled) }
+    }
+
     private var signal: CancellationSignal? = null
     private val empty = ScanReport(emptyList(), ScanProgress(), ScanEnd.Complete)
     var stage by mutableStateOf<ScanStage?>(null)
@@ -134,13 +146,14 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         message = ""
         stage = ScanStage.Searching
         val types = formats
+        val matchImages = showCovers
         val allVolumes = shared
         viewModelScope.launch {
             try {
                 report = withContext(Dispatchers.IO) {
                     val dirs = if (allVolumes) access.volumes() else roots
                     if (dirs.isEmpty()) throw IOException()
-                    storage.scan(dirs, types, cancel) { snapshot -> progress = snapshot }
+                    storage.scan(dirs, types, cancel, matchCovers = matchImages) { snapshot -> progress = snapshot }
                 }
                 stage = ScanStage.Results
             } catch (e: CancellationException) { throw e }
@@ -220,6 +233,7 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
         if (stage == ScanStage.Searching || stage == ScanStage.Importing) { stop(); return }
         selected = emptySet()
         imported = emptySet()
+        previews.clear()
         report = empty
         batch = BatchResult()
         message = ""
@@ -228,6 +242,7 @@ class ScanModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         signal?.cancel()
+        previews.clear()
         super.onCleared()
     }
 }

@@ -179,11 +179,17 @@ private fun ScanSetup(scan: ScanModel) {
                 }
                 if (Build.VERSION.SDK_INT >= 30) ScanNote("如果「下载」不能直接选择，可选它的子文件夹。")
             }
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(18.dp))
             Surface(shape = RoundedCornerShape(18.dp), color = colors.surfaceVariant) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("先找书，再挑选", fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                    ScanNote("扫描只看文件名、格式、大小和位置等信息，按目录推测来源。确认入架后才读取所选文件，原件保持不变。")
+                    Row(Modifier.fillMaxWidth().toggleable(scan.showCovers, role = Role.Switch) {
+                        scan.enableCovers(it)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("显示封面", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                        Switch(checked = scan.showCovers, onCheckedChange = null)
+                    }
+                    ScanNote(if (scan.showCovers) "仅为可见结果读取 EPUB 封面、PDF 首页或 TXT 同目录的同名图片。确认后才加入书架。"
+                        else "只查看文件名、格式、大小和目录等信息。确认入架后才打开所选文件。")
                 }
             }
         }

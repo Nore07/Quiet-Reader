@@ -31,6 +31,7 @@ class ScanFlowTest : ReaderDriver() {
         val calls = AtomicInteger()
         val story = ("第一章 初夏\n" + "林间有风，窗前有月。".repeat(70) + System.nanoTime()).toByteArray()
         val before = app.database.books().records()
+        val oldPreference = ui.runOnIdle { scan.showCovers }
         TreeFixtures.entries = listOf(
             Entry("root", "", "本机"), Entry("wx", "root", "微信"), Entry("qq", "root", "QQfile_recv"),
             Entry("down", "root", "Download"), Entry("books", "root", "电子书"),
@@ -54,6 +55,8 @@ class ScanFlowTest : ReaderDriver() {
         try {
             click("扫描找书")
             waitFor { !scan.loading }
+            if (oldPreference) ui.onNodeWithText("显示封面").performScrollTo().performClick()
+            assertFalse(ui.runOnIdle { scan.showCovers })
             ui.capture("scan-setup")
             click("添加文件夹")
             waitFor { calls.get() == 1 && scan.stage == ScanStage.Setup }
@@ -71,6 +74,7 @@ class ScanFlowTest : ReaderDriver() {
             ui.onNodeWithText("未下完.epub").assertIsNotEnabled()
             assertTrue(ui.runOnIdle { scan.selected.isEmpty() })
             click("重新扫描")
+            assertFalse(ui.runOnIdle { scan.showCovers })
             click("全部可读")
             click("开始扫描")
             waitFor { scan.stage == ScanStage.Results }
@@ -109,6 +113,7 @@ class ScanFlowTest : ReaderDriver() {
             click("返回书架")
             waitFor { scan.stage == null }
         } finally {
+            ui.runOnIdle { scan.enableCovers(oldPreference) }
             IntentStubberRegistry.reset()
             TreeFixtures.entries = emptyList()
             TreeFixtures.opened.clear()

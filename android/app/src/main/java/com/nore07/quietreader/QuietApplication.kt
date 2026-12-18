@@ -13,6 +13,7 @@ class QuietApplication : Application() {
     val io = Dispatchers.IO.limitedParallelism(1)
     val writes = CoroutineScope(SupervisorJob() + io)
     val library by lazy { Library(File(filesDir, "books"), database) }
+    val scanCovers by lazy { ScanCovers(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +31,7 @@ class QuietApplication : Application() {
         if (level > 0) {
             EpubImages.clear()
             PdfBook.clear()
+            scanCovers.clear()
         }
     }
 }

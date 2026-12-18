@@ -10,6 +10,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 import android.util.LruCache
+import androidx.core.graphics.scale
 import java.io.File
 import java.io.FileDescriptor
 import java.util.zip.ZipFile
@@ -57,7 +58,7 @@ object EpubImages {
         val image = read(BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
         val scale = min(THUMB_WIDTH.toFloat() / image.width, THUMB_HEIGHT.toFloat() / image.height)
         if (scale >= 1f) return image
-        return Bitmap.createScaledBitmap(image, (image.width * scale).roundToInt().coerceAtLeast(1),
+        return image.scale((image.width * scale).roundToInt().coerceAtLeast(1),
             (image.height * scale).roundToInt().coerceAtLeast(1), true)
     }
 

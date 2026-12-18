@@ -1,5 +1,6 @@
 package com.nore07.quietreader
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -155,7 +159,22 @@ fun ScanResults(scan: ScanModel) {
                     }
                 }
                 items(group.items, key = { "file:" + it.file.key }, contentType = { "book" }) { item ->
-                    FoundBookRow(item, selected = item.file.key in selected, imported = item.file.key in scan.imported) {
+                    val preview = if (scan.showCovers && item.blocked == null &&
+                        (item.format != ScanFormat.TXT || item.companionImage != null)) {
+                        val image by produceState<Bitmap?>(null, item, list) {
+                            // LazyColumn may compose rows before they are visible. Avoid speculative file reads.
+                            val rowKey = "file:" + item.file.key
+                            snapshotFlow {
+                                !list.isScrollInProgress && list.layoutInfo.visibleItemsInfo.any {
+                                    it.key == rowKey
+                                }
+                            }.collectLatest { onScreen ->
+                                if (onScreen && value == null) value = scan.previews.load(item)
+                            }
+                        }
+                        image
+                    } else null
+                    FoundBookRow(item, preview, selected = item.file.key in selected, imported = item.file.key in scan.imported) {
                         focus.clearFocus()
                         scan.toggle(listOf(item))
                     }
@@ -220,7 +239,7 @@ fun ScanResults(scan: ScanModel) {
 }
 
 @Composable
-private fun FoundBookRow(item: FoundBook, selected: Boolean, imported: Boolean, toggle: () -> Unit) {
+private fun FoundBookRow(item: FoundBook, preview: Bitmap?, selected: Boolean, imported: Boolean, toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val unavailable = if (imported) "已在书架" else item.blocked
     val accent = when (item.format) {
@@ -232,20 +251,31 @@ private fun FoundBookRow(item: FoundBook, selected: Boolean, imported: Boolean, 
         .background(if (selected) colors.primaryContainer else colors.surface)
         .toggleable(selected, enabled = unavailable == null, role = Role.Checkbox) { toggle() }
         .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.widthIn(min = 45.dp).heightIn(min = 56.dp)
-            .background(accent.copy(alpha = .12f), RoundedCornerShape(3.dp, 8.dp, 8.dp, 3.dp)),
+        val shape = RoundedCornerShape(3.dp, 6.dp, 6.dp, 3.dp)
+        Box(Modifier.widthIn(min = 52.dp).heightIn(min = 74.dp)
+            .background(accent.copy(alpha = if (preview != null) .06f else .12f), shape),
             contentAlignment = Alignment.Center) {
-            Box(Modifier.align(Alignment.CenterStart).width(3.dp).height(45.dp)
-                .background(accent.copy(alpha = .44f), RoundedCornerShape(2.dp)))
-            Text(item.format.name, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = accent,
-                modifier = Modifier.padding(horizontal = 6.dp))
+            if (preview != null) {
+                Image(bitmap = preview.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(52.dp, 74.dp).clip(shape)
+                        .border(0.5.dp, colors.onSurface.copy(alpha = .12f), shape)
+                        .testTag("scanArt:" + item.file.name))
+            } else {
+                Box(Modifier.align(Alignment.CenterStart).width(3.dp).height(58.dp)
+                    .background(accent.copy(alpha = .44f), RoundedCornerShape(2.dp)))
+                Text(item.format.name, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = accent,
+                    modifier = Modifier.padding(horizontal = 5.dp))
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.file.name, color = colors.onSurface, fontSize = 16.sp, lineHeight = 21.sp,
                 fontWeight = FontWeight.SemiBold)
-            Text(item.origin.label + " · " + sizeLabel(item.file.size) + " · " + (unavailable ?: item.reason),
-                fontSize = 12.sp, lineHeight = 18.sp, color = when {
+            // Keep the metadata independent of asynchronous cover arrival so rows don't jump.
+            Text(item.format.name + " · " + item.origin.label + " · " + sizeLabel(item.file.size),
+                fontSize = 12.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant)
+            Text(unavailable ?: item.reason,
+                fontSize = 12.sp, lineHeight = 17.sp, color = when {
                     unavailable != null -> colors.onSurfaceVariant
                     item.recommended -> colors.primary
                     else -> colors.onSurfaceVariant
