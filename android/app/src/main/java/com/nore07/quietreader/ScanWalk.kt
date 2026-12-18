@@ -17,11 +17,37 @@ data class ScanReport(val files: List<FoundBook>, val progress: ScanProgress, va
 
 private class EndWalk(val reason: ScanEnd) : RuntimeException()
 
+private val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
+
+/** Match within one provider directory only. An unrelated cover.jpg must never stand in for every TXT. */
+private class TextCovers {
+    private val images = mutableMapOf<String, ScanFile>()
+    private val texts = mutableListOf<FoundBook>()
+
+    fun consider(file: ScanFile, book: FoundBook?) {
+        if (book?.format == ScanFormat.TXT && book.blocked == null) texts.add(book)
+        if (book != null || images.size >= 4096 || file.name.substringAfterLast('.', "").lowercase() !in imageExtensions) return
+        if (file.size != null && file.size !in 1..EpubImages.MAX_THUMB_SOURCE) return
+        val stem = file.name.substringBeforeLast('.').lowercase()
+        val existing = images[stem]
+        if (existing == null || file.name < existing.name) images[stem] = file
+    }
+
+    fun attachTo(found: MutableMap<String, FoundBook>) {
+        for (text in texts) {
+            val stem = text.file.name.substringBeforeLast('.').lowercase()
+            val image = images["$stem.cover"] ?: images[stem] ?: continue
+            found[text.file.key] = text.copy(companionImage = image)
+        }
+    }
+}
+
 /** Stream children, including very wide directories. Never open a document while discovering it. */
 fun walkBooks(
     roots: List<ScanDirectory>, formats: Set<ScanFormat>,
     stopped: () -> Boolean = { false }, update: (ScanProgress) -> Unit = {},
     maxMatches: Int = 15_000, maxDirectories: Int = 30_000,
+    matchCovers: Boolean = true,
     read: (ScanDirectory, (ScanEntry) -> Unit) -> Unit
 ): ScanReport {
     val queue = ArrayDeque<ScanDirectory>()
@@ -44,6 +70,7 @@ fun walkBooks(
         while (queue.isNotEmpty()) {
             checkStop()
             val current = queue.removeFirst()
+            val companions = if (matchCovers && ScanFormat.TXT in formats) TextCovers() else null
             directories++
             if (directories == 1 || directories % 32 == 0) update(progress())
             try {
@@ -59,8 +86,10 @@ fun walkBooks(
                     } else if (child.key !in found) {
                         val file = ScanFile(child.key, child.location, name, current.folder,
                             child.size?.takeIf { it >= 0 }, child.mime, child.modified)
-                        val match = classify(file, formats) ?: return@read
-                        if (found.size >= maxMatches) throw EndWalk(ScanEnd.Limit)
+                        val match = classify(file, formats)
+                        if (match != null && found.size >= maxMatches) throw EndWalk(ScanEnd.Limit)
+                        companions?.consider(file, match)
+                        if (match == null) return@read
                         found[child.key] = match
                     }
                 }
@@ -75,6 +104,8 @@ fun walkBooks(
                 // Providers may disappear, deny access, or fail when moving a cursor.
                 checkStop()
                 skipped++
+            } finally {
+                companions?.attachTo(found)
             }
         }
         checkStop()

@@ -1,5 +1,6 @@
 package com.nore07.quietreader
 
+import android.graphics.Bitmap
 import java.io.File
 import java.io.IOException
 import org.jsoup.nodes.Element
@@ -7,6 +8,9 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
 private data class Item(val path: String, val media: String, val properties: Set<String>)
+private data class Publication(
+    val path: String, val root: Element, val items: Map<String, Item>, val images: Set<String>
+)
 
 object EpubBook {
     fun read(file: File): Document = try {
@@ -15,35 +19,75 @@ object EpubBook {
         throw IllegalArgumentException("EPUB 文件不完整或无法解压")
     }
 
-    private fun parse(archive: EpubArchive): Document {
+    /** A result row needs the package and the cover only, never chapter bodies or pagination. */
+    fun preview(file: File): Bitmap? = try {
+        if (file.length() !in 1L..Library.MAX_BYTES.toLong()) null else EpubArchive(file).use { archive ->
+            coverPath(archive, publication(archive))?.let { EpubImages.thumbnail(archive.zip, it) }
+        }
+    } catch (_: Exception) { null }
+
+    private fun publication(archive: EpubArchive): Publication {
         val container = archive.xml("META-INF/container.xml", 128 * 1024)
         val rootPath = container.firstTag("rootfile")?.attr("full-path").orEmpty()
         val opfPath = requireNotNull(bookPath("", rootPath)) { "无法读取 EPUB 根目录" }
         val opf = archive.xml(opfPath)
         val root = requireNotNull(opf.firstTag("package")) { "EPUB 缺少书籍信息" }
-        val metadata = root.firstTag("metadata")
-        val metas = metadata?.descendants("meta").orEmpty()
-        require(metas.none {
-            (it.attr("property") == "rendition:layout" && it.text() == "pre-paginated") ||
-                (it.attr("name") == "fixed-layout" && it.attr("content") == "true")
-        }) { "暂不支持固定版式 EPUB，请使用可重排版本" }
-
         val items = mutableMapOf<String, Item>()
         root.firstTag("manifest")?.descendants("item")?.forEach { item ->
             val path = bookPath(opfPath, item.attr("href")) ?: return@forEach
             val props = item.attr("properties").split(Regex("\\s+")).toSet()
             items[item.id()] = Item(path, item.attr("media-type"), props)
         }
+        val images = items.values.asSequence().filter { it.media.startsWith("image/") && archive.has(it.path) }
+            .map { it.path }.toSet()
+        return Publication(opfPath, root, items, images)
+    }
+
+    private fun coverPath(archive: EpubArchive, book: Publication): String? {
+        val (path, root, items, images) = book
+        val legacyId = root.firstTag("metadata")?.descendants("meta")
+            ?.firstOrNull { it.attr("name").equals("cover", true) }?.attr("content")?.trim()
+        val guide = root.firstTag("guide")?.descendants("reference")
+            ?.firstOrNull { it.attr("type").equals("cover", true) }?.attr("href")?.let { bookPath(path, it) }
+        val declared = listOfNotNull(items.values.firstOrNull { "cover-image" in it.properties }?.path,
+            items[legacyId]?.path, guide)
+        declared.firstOrNull { it in images && !it.endsWith(".svg", true) }?.let { return it }
+        // Older books sometimes wrap the cover in a title page with <img> or SVG <image>.
+        val conventional = items.filter { (id, item) ->
+            id.lowercase() in coverNames || item.path.substringAfterLast('/').substringBeforeLast('.').lowercase() in coverNames
+        }.values.map { it.path }
+        val candidates = (declared + conventional).distinct()
+        for (candidate in candidates.take(8)) {
+            if (candidate in images && !candidate.endsWith(".svg", true)) return candidate
+            if (!archive.has(candidate)) continue
+            val wrapper = try { archive.xml(candidate, 256 * 1024) } catch (_: Exception) { continue }
+            for (tag in wrapper.getAllElements()) {
+                if (tag.namePart() != "img" && tag.namePart() != "image") continue
+                val link = tag.attr("src").ifBlank { tag.attr("xlink:href") }.ifBlank { tag.attr("href") }
+                val resolved = bookPath(candidate, link)
+                if (resolved in images) return resolved
+            }
+        }
+        return null
+    }
+
+    private val coverNames = setOf("cover", "cover-image", "coverimage", "cover_img", "coverpage", "titlepage", "封面")
+
+    private fun parse(archive: EpubArchive): Document {
+        val publication = publication(archive)
+        val (_, root, items, imagePaths) = publication
+        val metadata = root.firstTag("metadata")
+        val metas = metadata?.descendants("meta").orEmpty()
+        require(metas.none {
+            (it.attr("property") == "rendition:layout" && it.text() == "pre-paginated") ||
+                (it.attr("name") == "fixed-layout" && it.attr("content") == "true")
+        }) { "暂不支持固定版式 EPUB，请使用可重排版本" }
         val spine = requireNotNull(root.firstTag("spine")) { "EPUB 缺少阅读顺序" }
         val refs = spine.descendants("itemref")
         require(refs.size in 1..3000) { "EPUB 章节缺失或数量超限" }
         val fixedCount = refs.count { "layout-pre-paginated" in it.attr("properties") }
         require(fixedCount < refs.size) { "暂不支持全书固定版式，请使用可重排 EPUB" }
-        val imagePaths = items.values.asSequence().filter { it.media.startsWith("image/") && archive.has(it.path) }
-            .map { it.path }.toSet()
-        val legacyCover = metas.find { it.attr("name") == "cover" }?.attr("content")
-        val cover = (items.values.firstOrNull { "cover-image" in it.properties } ?: items[legacyCover])?.path
-            ?.takeIf { it in imagePaths }.orEmpty()
+        val cover = coverPath(archive, publication).orEmpty()
         val chapters = mutableListOf<Chapter>()
         var length = 0L
         val seen = hashSetOf<String>()

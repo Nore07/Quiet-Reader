@@ -11,6 +11,7 @@ import android.text.Spanned
 import android.text.style.ReplacementSpan
 import android.util.LruCache
 import java.io.File
+import java.io.FileDescriptor
 import java.util.zip.ZipFile
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -29,18 +30,50 @@ object EpubImages {
     }
     fun clear() = cached.evictAll()
 
+    const val MAX_THUMB_SOURCE = 12L * 1024 * 1024
+    const val THUMB_WIDTH = 192
+    const val THUMB_HEIGHT = 288
+
+    /** Do not put scan previews in the shelf cache. Document descriptors can be reused. */
+    internal fun thumbnail(archive: ZipFile, path: String): Bitmap? {
+        val entry = archive.getEntry(path) ?: return null
+        if (entry.size !in 1..MAX_THUMB_SOURCE) return null
+        return thumbnail { options ->
+            archive.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, options) }
+        }
+    }
+
+    internal fun thumbnail(descriptor: FileDescriptor): Bitmap? =
+        thumbnail { BitmapFactory.decodeFileDescriptor(descriptor, null, it) }
+
+    private inline fun thumbnail(read: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        read(bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (!validSize(w, h)) return null
+        var sample = 1
+        while (w / sample > THUMB_WIDTH * 2 || h / sample > THUMB_HEIGHT * 2) sample *= 2
+        val image = read(BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        val scale = min(THUMB_WIDTH.toFloat() / image.width, THUMB_HEIGHT.toFloat() / image.height)
+        if (scale >= 1f) return image
+        return Bitmap.createScaledBitmap(image, (image.width * scale).roundToInt().coerceAtLeast(1),
+            (image.height * scale).roundToInt().coerceAtLeast(1), true)
+    }
+
+    private fun validSize(w: Int, h: Int) = w in 1..16_384 && h in 1..16_384 && w.toLong() * h <= 64_000_000
+
     private fun read(file: File, path: String, options: BitmapFactory.Options): Bitmap? =
         ZipFile(file).use { archive ->
             val entry = archive.getEntry(path) ?: return null
-            if (entry.size !in 1..(12L * 1024 * 1024)) return null
+            if (entry.size !in 1..MAX_THUMB_SOURCE) return null
             archive.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, options) }
         }
 
     fun dimensions(file: File, path: String): Pair<Int, Int>? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         read(file, path, bounds)
-        if (bounds.outWidth in 1..16_384 && bounds.outHeight in 1..16_384 &&
-            bounds.outWidth.toLong() * bounds.outHeight <= 64_000_000) {
+        if (validSize(bounds.outWidth, bounds.outHeight)) {
             bounds.outWidth to bounds.outHeight
         } else null
     } catch (_: Exception) { null }

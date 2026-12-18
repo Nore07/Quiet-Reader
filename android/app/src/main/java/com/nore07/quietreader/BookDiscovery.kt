@@ -57,7 +57,7 @@ enum class ScanGrouping(val label: String) {
 
 data class FoundBook(
     val file: ScanFile, val format: ScanFormat, val origin: BookOrigin, val score: Int, val reason: String,
-    val blocked: String?
+    val blocked: String?, val companionImage: ScanFile? = null
 ) {
     val importName get() = if (file.name.endsWith("." + format.extension, true)) file.name
         else file.name.trimEnd('.') + "." + format.extension

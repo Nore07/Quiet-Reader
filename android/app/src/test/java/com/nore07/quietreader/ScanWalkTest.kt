@@ -6,6 +6,28 @@ import org.junit.Test
 
 class ScanWalkTest {
     private val root = ScanDirectory("root", "local:root", "本机")
+    @Test fun matchesOnlyNamedTxtCompanionsWithinTheSameDirectoryRegardlessOfOrder() {
+        fun discover(enabled: Boolean) = walkBooks(listOf(root), ScanFormat.all, matchCovers = enabled) { dir, send ->
+            if (dir == root) {
+                send(item("photo", "小城.JPG"))
+                send(item("small", "小城.txt"))
+                send(item("other", "北风.txt"))
+                send(item("ordinary", "cover.png"))
+                send(item("ocean", "海边.txt"))
+                send(item("art", "海边.cover.webp"))
+                send(item("new", "新的书.epub"))
+                send(item("child", "子目录", true))
+            } else {
+                send(item("foreign", "北风.png"))
+                send(item("same", "小城.txt"))
+                send(item("sameCover", "小城.jpeg"))
+            }
+        }
+        val results = discover(true).files.associate { it.file.key to it.companionImage?.key }
+        assertEquals(mapOf("small" to "photo", "other" to null, "ocean" to "art",
+            "new" to null, "same" to "sameCover"), results)
+        assertTrue(discover(false).files.all { it.companionImage == null })
+    }
     private fun item(id: String, name: String = id, folder: Boolean = false) =
         ScanEntry(id, "local:$id", name, folder, 2048)
 
