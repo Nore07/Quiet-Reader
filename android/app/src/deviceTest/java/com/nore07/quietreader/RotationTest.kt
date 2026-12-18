@@ -50,6 +50,12 @@ class RotationTest : ReaderDriver() {
                 ui.onNodeWithText("词条").assertIsDisplayed()
                 ui.onNodeWithText("排版").assertIsDisplayed()
                 ui.onNodeWithContentDescription("回到书架").assertIsDisplayed()
+                val picker = ui.onNodeWithText("上下滚动").assertIsDisplayed().getUnclippedBoundsInRoot()
+                val book = ui.onNodeWithContentDescription("回到书架").getUnclippedBoundsInRoot()
+                if (expected == Configuration.ORIENTATION_LANDSCAPE &&
+                    ui.activity.resources.configuration.screenWidthDp >= 490) {
+                    assertTrue("横屏时切换方式应与书名同行", picker.top < book.bottom && picker.bottom > book.top)
+                } else assertTrue(picker.top >= book.bottom)
                 ui.capture(if (expected == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait")
                 ui.runOnIdle { model.menu = false }
             }

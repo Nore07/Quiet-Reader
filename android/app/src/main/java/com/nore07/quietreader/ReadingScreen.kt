@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -112,12 +113,15 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
 
 @Composable
 fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
+    val window = LocalWindowInfo.current.containerSize
+    val inline = window.width > window.height && window.width >= with(LocalDensity.current) { 490.dp.roundToPx() }
     Surface(modifier.fillMaxWidth(), shadowElevation = 4.dp) {
         Column {
             Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = model::closeBook) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "回到书架") }
                 Text(loaded.book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium)
+                if (inline) ReadingModePicker(model, inline = true)
                 IconButton(onClick = { model.stepHistory(false) }, enabled = model.history.back.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "跳转后退")
                 }
@@ -128,7 +132,7 @@ fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
                     TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
                 }
             }
-            ReadingModePicker(model)
+            if (!inline) ReadingModePicker(model)
         }
     }
 }

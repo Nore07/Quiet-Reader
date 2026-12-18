@@ -21,10 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun ReadingModePicker(model: ReaderModel) {
+internal fun ReadingModePicker(model: ReaderModel, inline: Boolean = false) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-        .background(colors.surfaceVariant, RoundedCornerShape(14.dp)).padding(3.dp)
+    val placement = if (inline) Modifier.width(258.dp).padding(horizontal = 6.dp)
+        else Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+    Row(placement.background(colors.surfaceVariant, RoundedCornerShape(14.dp)).padding(3.dp)
         .selectableGroup()) {
         ReadingMode.entries.forEach { mode ->
             val selected = mode == model.readingMode

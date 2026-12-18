@@ -5,8 +5,10 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -49,7 +51,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
     var readingMode by mutableStateOf(ReadingMode.entries.find { it.name == prefs.getString("readingMode", null) }
         ?: ReadingMode.Curl)
         private set
-    internal var seekId by mutableStateOf(0L)
+    internal var seekId by mutableLongStateOf(0L)
         private set
     var menu by mutableStateOf(false)
     private var currentPanel by mutableStateOf<Panel?>(null)
@@ -108,7 +110,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         menu = false
         if (readingMode == mode) return
         readingMode = mode
-        prefs.edit().putString("readingMode", mode.name).apply()
+        prefs.edit { putString("readingMode", mode.name) }
     }
 
     fun changeStyle(value: Appearance) {
