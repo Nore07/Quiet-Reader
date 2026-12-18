@@ -67,6 +67,7 @@ fun PanelContent(panel: Panel, model: ReaderModel, loaded: Loaded?) {
                 }
             }
         }
+        Panel.Immersion -> ImmersionPanel(model)
         Panel.PageNumber -> if (loaded != null) PageNumberPanel(model, loaded.doc.chapters.size)
         Panel.Terms -> TermListPanel(model)
         Panel.EditTerm -> if (loaded != null) EditTermPanel(model, loaded.book.id)

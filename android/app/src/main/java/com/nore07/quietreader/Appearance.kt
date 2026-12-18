@@ -32,27 +32,27 @@ data class Appearance(
     fun normalized() = copy(size = size.coerceIn(13, 34), leading = leading.coerceIn(105, 225),
         spacing = spacing.coerceIn(0, 18), paragraph = paragraph.coerceIn(0, 32), margin = margin.coerceIn(8, 48))
 
-    fun write(prefs: SharedPreferences) {
+    fun write(prefs: SharedPreferences, prefix: String = "") {
         prefs.edit {
-            putString("paper", paper.name)
-            putInt("size", size)
-            putString("font", font.name)
-            putInt("leading", leading)
-            putInt("spacing", spacing)
-            putInt("paragraph", paragraph)
-            putInt("margin", margin)
+            putString(prefix + "paper", paper.name)
+            putInt(prefix + "size", size)
+            putString(prefix + "font", font.name)
+            putInt(prefix + "leading", leading)
+            putInt(prefix + "spacing", spacing)
+            putInt(prefix + "paragraph", paragraph)
+            putInt(prefix + "margin", margin)
         }
     }
 
     companion object {
-        fun read(p: SharedPreferences): Appearance {
+        fun read(p: SharedPreferences, prefix: String = ""): Appearance {
             val defaults = Appearance()
             return Appearance(
-                Paper.entries.find { it.name == p.getString("paper", null) } ?: defaults.paper,
-                p.getInt("size", defaults.size),
-                BookFont.entries.find { it.name == p.getString("font", null) } ?: defaults.font,
-                p.getInt("leading", defaults.leading), p.getInt("spacing", defaults.spacing),
-                p.getInt("paragraph", defaults.paragraph), p.getInt("margin", defaults.margin)
+                Paper.entries.find { it.name == p.getString(prefix + "paper", null) } ?: defaults.paper,
+                p.getInt(prefix + "size", defaults.size),
+                BookFont.entries.find { it.name == p.getString(prefix + "font", null) } ?: defaults.font,
+                p.getInt(prefix + "leading", defaults.leading), p.getInt(prefix + "spacing", defaults.spacing),
+                p.getInt(prefix + "paragraph", defaults.paragraph), p.getInt(prefix + "margin", defaults.margin)
             ).normalized()
         }
     }

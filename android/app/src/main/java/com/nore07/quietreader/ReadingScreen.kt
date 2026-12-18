@@ -42,7 +42,10 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     val color = MaterialTheme.colorScheme
     val density = LocalDensity.current
     var area by remember { mutableStateOf(IntSize.Zero) }
-    val metrics = PageMetrics(area, style, with(density) { style.size.sp.toPx() },
+    // Ink and paper change independently. Keep the current text view and hit targets
+    // mounted when only the palette changes.
+    val layoutStyle = remember(style) { style.copy(paper = Paper.System) }
+    val metrics = PageMetrics(area, layoutStyle, with(density) { style.size.sp.toPx() },
         with(density) { style.paragraph.dp.roundToPx() })
     val scrolling = model.readingMode == ReadingMode.Scroll
     val pages = remember(loaded, metrics) { Pagination(loaded, metrics) }
@@ -77,19 +80,28 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
     // the real page start for both the printed progress and the saved reading position.
     val previousStart by rememberUpdatedState(if (page > 0) before else previous?.start)
     var waitingForPrevious by remember(pages, startPosition, scrolling) { mutableStateOf(false) }
+    val feedback = pageFeedback(model)
     if (waitingForPrevious && previous != null) LaunchedEffect(previous.start) {
         waitingForPrevious = false
         model.jump(previous.start)
+        feedback()
     }
     val turn: (Int) -> Unit = { direction ->
         val destination = if (direction > 0) after else previousStart
         when {
-            destination != null -> model.jump(destination)
+            destination != null -> {
+                model.jump(destination)
+                feedback()
+            }
             direction < 0 && before != null -> waitingForPrevious = true
             else -> model.notify(if (direction > 0) "已到全书末尾" else "已到全书开头")
         }
     }
     val motion = if (layout != null) rememberPageTurn(startPosition to metrics, turn) else null
+    VolumePaging(model, motion != null && selection.owner == null) {
+        if (motion?.drag == null) turn(it)
+    }
+    val marks = pageMarks(model, loaded)
     val adjacent = if (motion?.direction == 1) next else previous
     Box(Modifier.fillMaxSize().background(color.background)) {
         TurningPaper(motion, adjacent, preview = { leaf ->
@@ -98,6 +110,7 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                     clipRect { leaf.lines.draw(drawContext.canvas.nativeCanvas) }
                 }
             }
+            PageCorner(model, marks.onSheet(leaf.start, leaf.end), interactive = false)
         }) {
             TextSheet(model, doc, pos, pageStart, endsChapter, interactive = true) {
                 Box(Modifier.fillMaxSize().onSizeChanged { area = it }.testTag("readerPage")) {
@@ -109,6 +122,10 @@ fun ReadingScreen(model: ReaderModel, loaded: Loaded) {
                             Modifier.fillMaxSize(), motion, turn = turn)
                     }
                 }
+            }
+            if (scrolling || layout != null) {
+                val mark = if (scrolling) marks.onSheet(pos) else marks.onSheet(startPosition, pageEnd)
+                PageCorner(model, mark, interactive = selection.owner == null)
             }
         }
         Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -138,7 +155,8 @@ private fun TextSheet(
         .padding(bottom = if (model.search.hit != null) 50.dp else 0.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).then(menu),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(chapter.title, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1,
+            val inset = if (model.immersion.corners) (32 - model.appearance.margin).coerceAtLeast(0) else 0
+            Text(chapter.title, Modifier.weight(1f).padding(start = inset.dp), fontSize = 12.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, color = color)
             Icon(Icons.Default.MoreVert, "阅读菜单", Modifier.size(20.dp), tint = color)
         }
@@ -159,7 +177,7 @@ private fun TextSheet(
 @Composable
 fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
     val window = LocalWindowInfo.current.containerSize
-    val inline = window.width > window.height && window.width >= with(LocalDensity.current) { 490.dp.roundToPx() }
+    val inline = window.width > window.height && window.width >= with(LocalDensity.current) { 580.dp.roundToPx() }
     Surface(modifier.fillMaxWidth(), shadowElevation = 4.dp) {
         Column {
             Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -173,6 +191,7 @@ fun ReaderTop(model: ReaderModel, loaded: Loaded, modifier: Modifier) {
                 IconButton(onClick = { model.stepHistory(true) }, enabled = model.history.forward.isNotEmpty()) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "跳转前进")
                 }
+                TextButton(onClick = { model.panel = Panel.Immersion }) { Text("沉浸") }
                 if (loaded.book.format == "TXT") {
                     TextButton(onClick = { model.panel = Panel.Encoding }) { Text("编码") }
                 }

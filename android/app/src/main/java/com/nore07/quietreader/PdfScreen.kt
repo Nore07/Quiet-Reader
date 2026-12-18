@@ -162,9 +162,7 @@ private fun PdfLeaf(
                     when {
                         model.menu -> model.menu = false
                         transformed -> model.menu = true
-                        end.x < viewport.width * .30f -> turn(-1)
-                        end.x > viewport.width * .70f -> turn(1)
-                        else -> model.menu = true
+                        else -> model.tapArea(end.x / viewport.width, end.y / viewport.height, turn)
                     }
                 }
             } finally {
@@ -192,13 +190,18 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
         zoom.value = PdfView()
         if (scrolling) model.jump(model.position)
     }
+    val feedback = pageFeedback(model)
     val turn: (Int) -> Unit = { direction ->
         val next = index + direction
-        if (next in 0 until count) model.jump(Position(next))
+        if (next in 0 until count) {
+            model.jump(Position(next))
+            feedback()
+        }
         else model.notify(if (direction < 0) "已到第一页" else "已到最后一页")
     }
 
     val motion = if (scrolling) null else rememberPageTurn(index to viewport, turn)
+    VolumePaging(model, view.zoom == 1f) { if (motion?.drag == null) turn(it) }
     var retry by remember(index) { mutableIntStateOf(0) }
     val frame = if (scrolling) null else pdfFrame(loaded, index, viewport, retry)
     val target = index + (motion?.direction ?: 0)
@@ -206,10 +209,12 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
         pdfFrame(loaded, target, viewport, 0).takeIf { it.bitmap != null }
     } else null
 
+    val marks = pageMarks(model, loaded)
     BackHandler(view.zoom > 1f && !model.menu && model.panel == null) { reset() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TurningPaper(motion, adjacent, preview = { leaf ->
             PdfSheet(target, count) { PdfImage(leaf, PdfView()) }
+            PageCorner(model, marks.onSheet(Position(target)), interactive = false)
         }) {
             PdfSheet(index, count, view, toggle = { model.menu = !model.menu }, reset = ::reset) {
                 Box(Modifier.fillMaxSize().clipToBounds().background(MaterialTheme.colorScheme.background)
@@ -229,6 +234,7 @@ fun PdfScreen(model: ReaderModel, loaded: Loaded) {
                     }
                 }
             }
+            if (view.zoom == 1f) PageCorner(model, marks.onSheet(Position(index)), interactive = true)
         }
         if (model.menu) Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             ReaderTop(model, loaded, Modifier.align(Alignment.TopCenter))

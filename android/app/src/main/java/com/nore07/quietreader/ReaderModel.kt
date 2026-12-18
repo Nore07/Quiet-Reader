@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class Panel {
-    Contents, Typeset, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber,
+    Contents, Typeset, Immersion, Encoding, Settings, BookInfo, Bookmarks, EditMark, Search, PageNumber,
     Terms, EditTerm, PickAlias, TermCard, Inherit, Restore, Licenses
 }
 data class Notice(val message: String, val action: String? = null, val run: (() -> Unit)? = null)
@@ -46,11 +46,44 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         private set
     var position by mutableStateOf(Position())
         private set
-    var appearance by mutableStateOf(Appearance.read(prefs))
+    @Volatile private var defaults = Appearance.read(prefs)
+    var appearance by mutableStateOf(defaults)
         private set
     var readingMode by mutableStateOf(ReadingMode.entries.find { it.name == prefs.getString("readingMode", null) }
         ?: ReadingMode.Curl)
         private set
+    private var defaultMode = readingMode
+    private var bookPrefix by mutableStateOf("")
+    val individual get() = bookPrefix.isNotEmpty()
+    internal var immersion by mutableStateOf(Immersion.read(prefs))
+        private set
+    internal var volumeTurn: ((Int) -> Unit)? = null
+
+    internal fun configure(value: Immersion) {
+        immersion = value
+        value.save(prefs)
+    }
+
+    private fun applyBookStyle(prefix: String) {
+        bookPrefix = prefix
+        appearance = if (individual) Appearance.read(prefs, prefix).copy(paper = defaults.paper) else defaults
+        readingMode = if (individual) ReadingMode.entries.find {
+            it.name == prefs.getString(prefix + "readingMode", null)
+        } ?: defaultMode else defaultMode
+    }
+
+    fun setIndividual(enabled: Boolean) {
+        val id = active?.book?.id ?: return
+        if (enabled == individual) return
+        val prefix = "book.$id."
+        if (enabled && !prefs.contains(prefix + "size")) {
+            appearance.write(prefs, prefix)
+            prefs.edit { putString(prefix + "readingMode", readingMode.name) }
+        }
+        prefs.edit { putBoolean(prefix + "enabled", enabled) }
+        applyBookStyle(if (enabled) prefix else "")
+    }
+
     internal var seekId by mutableLongStateOf(0L)
         private set
     var menu by mutableStateOf(false)
@@ -93,8 +126,9 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
                 val onDisk = withContext(io) {
                     db.styles().get()?.appearance()?.normalized() ?: cached.also { db.styles().put(it.row()) }
                 }
-                if (!styleChanged && appearance != onDisk) {
-                    appearance = onDisk
+                if (!styleChanged && defaults != onDisk) {
+                    defaults = onDisk
+                    appearance = if (individual) appearance.copy(paper = onDisk.paper) else onDisk
                     onDisk.write(prefs)
                 }
             } catch (e: Exception) { report(e) }
@@ -110,18 +144,25 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         menu = false
         if (readingMode == mode) return
         readingMode = mode
-        prefs.edit { putString("readingMode", mode.name) }
+        if (!individual) defaultMode = mode
+        prefs.edit { putString(bookPrefix + "readingMode", mode.name) }
     }
 
     fun changeStyle(value: Appearance) {
         val next = value.normalized()
         if (appearance == next) return
-        styleChanged = true
         appearance = next
-        appearance.write(prefs)
+        if (individual) {
+            next.write(prefs, bookPrefix)
+            if (defaults.paper == next.paper) return
+        }
+        styleChanged = true
+        val global = if (individual) defaults.copy(paper = next.paper) else next
+        defaults = global
+        global.write(prefs)
         store.writes.launch {
             try {
-                if (appearance == next) db.styles().put(next.row())
+                if (defaults == global) db.styles().put(global.row())
             } catch (_: Exception) { notify("本次排版未能保存") }
         }
     }
@@ -156,6 +197,8 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
                 stopSearch()
                 atEnd = false
                 position = loaded.book.positionIn(loaded.doc)
+                val prefix = "book.${loaded.book.id}."
+                applyBookStyle(if (prefs.getBoolean(prefix + "enabled", false)) prefix else "")
                 active = loaded
                 state["active"] = loaded.book.id
                 menu = false
@@ -282,6 +325,18 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         panel = Panel.EditMark
     }
 
+    fun foldCorner(anchor: Position) {
+        val loaded = active ?: return
+        val mark = Bookmark.at(loaded, anchor)
+        write({
+            db.runInTransaction {
+                if (db.notes().list(mark.bookId).none { it.chapter == mark.chapter && it.offset == mark.offset }) {
+                    putBookmark(mark)
+                }
+            }
+        })
+    }
+
     fun putMark(mark: Bookmark) {
         if (active?.book?.id != mark.bookId) return
         write({ putBookmark(mark) }) {
@@ -369,6 +424,7 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         history = JumpHistory()
         state.remove<String>("active")
         active = null
+        applyBookStyle("")
         dismiss()
         menu = false
     }
@@ -574,7 +630,8 @@ class ReaderModel(private val app: Application, private val state: SavedStateHan
         val preview = backupPreview ?: return
         backupJob("正在恢复记录", { library.restoreBackup(preview, includeStyle) }) {
             if (includeStyle) {
-                appearance = preview.appearance
+                defaults = preview.appearance
+                appearance = defaults
                 appearance.write(prefs)
             }
             dismiss()

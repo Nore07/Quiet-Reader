@@ -57,9 +57,7 @@ internal fun VerticalPdf(
                 when {
                     model.menu -> model.menu = false
                     view.zoom > 1f -> model.menu = true
-                    point.x < size.width * .3f -> go(-1)
-                    point.x > size.width * .7f -> go(1)
-                    else -> model.menu = true
+                    else -> model.tapArea(point.x / size.width, point.y / size.height, go)
                 }
             }
         }

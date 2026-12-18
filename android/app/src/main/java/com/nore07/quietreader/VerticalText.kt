@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -84,23 +86,26 @@ internal fun VerticalText(
             }
         }
     }
+    val feedback = pageFeedback(model)
+    val viewportOrigin = remember { IntArray(2) }
     fun scroll(direction: Int) {
         if (direction > 0 && !state.canScrollForward) model.notify("已到全书末尾")
         else if (direction < 0 && !state.canScrollBackward) model.notify("已到全书开头")
         else scope.launch {
             val line = metrics.sizePx * metrics.lines
-            state.animateScrollBy(direction * (metrics.area.height - line * 1.4f).coerceAtLeast(line))
+            val moved = state.animateScrollBy(direction * (metrics.area.height - line * 1.4f).coerceAtLeast(line))
+            if (moved != 0f) feedback()
         }
     }
+    VolumePaging(model, selection.owner == null, ::scroll)
     // Native text handles the words first. Gaps and the end of short books remain tappable.
-    LazyColumn(Modifier.fillMaxSize().testTag("verticalText").pointerInput(state) {
+    LazyColumn(Modifier.fillMaxSize().testTag("verticalText")
+        .onGloballyPositioned { viewportOrigin[1] = it.positionInWindow().y.toInt() }.pointerInput(state) {
         detectTapGestures { point ->
             when {
                 selection.owner != null -> selection.owner?.clearSelectionState()
                 model.menu -> model.menu = false
-                point.x < size.width * .3f -> scroll(-1)
-                point.x > size.width * .7f -> scroll(1)
-                else -> model.menu = true
+                else -> model.tapArea(point.x / size.width, point.y / size.height, ::scroll)
             }
         }
     }, state = state) {
@@ -122,6 +127,11 @@ internal fun VerticalText(
                 if (raw != null) {
                     ReadableText(model, loaded, metrics, raw, Position(block.chapter, block.start), index, selection,
                         Modifier.fillMaxWidth().testTag("scroll-block-" + block.chapter + "-" + block.start),
+                        viewportY = { view, y ->
+                            val location = IntArray(2)
+                            view.getLocationInWindow(location)
+                            y + location[1] - viewportOrigin[1]
+                        },
                         placed = { view -> if (view == null) views.remove(n) else views[n] = view }, turn = ::scroll)
                 } else Spacer(Modifier.height(with(density) { (metrics.area.height * .55f).toDp() }))
                 if (last && n < slices.lastIndex) {

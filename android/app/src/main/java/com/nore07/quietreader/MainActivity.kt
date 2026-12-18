@@ -1,6 +1,7 @@
 package com.nore07.quietreader
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,7 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,12 +42,33 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
+                ReadingBrightness(window, model)
                 QuietReader(model, scan)
             }
         }
     }
 
+    private val heldVolume = mutableSetOf<Int>()
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.repeatCount > 0 && keyCode in heldVolume) return true
+            val turn = model.volumeTurn
+            if (event.repeatCount == 0 && turn != null && model.active != null && model.immersion.volume &&
+                !model.menu && model.panel == null && !model.working && hasWindowFocus()) {
+                heldVolume.add(keyCode)
+                turn(if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) 1 else -1)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        heldVolume.remove(keyCode) || super.onKeyUp(keyCode, event)
+
     override fun onStop() {
+        heldVolume.clear()
         model.save()
         super.onStop()
     }
@@ -136,6 +160,7 @@ private fun QuietReader(model: ReaderModel, scan: ScanModel) {
             containerColor = MaterialTheme.colorScheme.surface,
             contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) }
         ) {
+            ReadingBrightness((LocalView.current.parent as? DialogWindowProvider)?.window, model)
             if (model.panelHint.isNotBlank()) {
                 Text(model.panelHint, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
             }

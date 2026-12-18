@@ -34,7 +34,7 @@ internal class Pagination(private val loaded: Loaded, val metrics: PageMetrics) 
     }
 }
 
-internal data class TextPreview(val start: Position, val endsChapter: Boolean, val lines: StaticLayout)
+internal data class TextPreview(val start: Position, val end: Int, val endsChapter: Boolean, val lines: StaticLayout)
 
 @Composable
 internal fun Pagination.preview(
@@ -52,7 +52,7 @@ internal fun Pagination.preview(
         produceState<TextPreview?>(null) {
             val lines = withContext(Dispatchers.Default) { textLayout(text, metrics, ink) }
             val endsChapter = layout.start + layout.edges[page + 1] == chapter.text.length
-            value = TextPreview(start, endsChapter, lines)
+            value = TextPreview(start, layout.start + layout.edges[page + 1], endsChapter, lines)
         }.value
     }
 }

@@ -66,7 +66,8 @@ internal fun printedText(
 internal fun ReadableText(
     model: ReaderModel, loaded: Loaded, metrics: PageMetrics, raw: CharSequence,
     start: Position, index: TermIndex, selection: TextSelection, modifier: Modifier,
-    motion: PageTurn? = null, placed: (PageText?) -> Unit = {}, turn: (Int) -> Unit
+    motion: PageTurn? = null, viewportY: ((PageText, Float) -> Float)? = null,
+    placed: (PageText?) -> Unit = {}, turn: (Int) -> Unit
 ) {
     val color = MaterialTheme.colorScheme
     val chapter = loaded.doc.chapters[start.chapter]
@@ -106,9 +107,8 @@ internal fun ReadableText(
                         val target = loaded.doc.follow(link.target)
                         if (target != null) model.navigate(target) else model.notify("未找到书内链接目标")
                     }
-                    x < metrics.area.width * .3f -> turn(-1)
-                    x > metrics.area.width * .7f -> turn(1)
-                    else -> model.menu = true
+                    else -> model.tapArea(x / metrics.area.width,
+                        (viewportY?.invoke(view, y) ?: y) / metrics.area.height, turn)
                 }
             }
         }
